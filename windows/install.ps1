@@ -1,6 +1,10 @@
-# Builds Bassment and installs it to %LOCALAPPDATA%\Programs\Bassment, restarting it if it is running.
+# Builds Bassment, installs it to %LOCALAPPDATA%\Programs\Bassment and starts it (restarting it if it is running).
+# Run it as windows\install from anywhere: install.cmd calls this whatever the script policy is.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    throw 'The .NET SDK (6 or later) is needed to build Bassment: https://dotnet.microsoft.com/download'
+}
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Bassment'
 
 dotnet publish -c Release -o build --nologo

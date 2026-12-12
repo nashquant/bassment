@@ -113,7 +113,7 @@ public static class Devices
 }
 
 /// Loopback capture that wakes on the device's own events instead of polling: lower latency.
-sealed class EventLoopback : WasapiCapture
+public sealed class EventLoopback : WasapiCapture
 {
     public EventLoopback(MMDevice device, bool eventSync) : base(device, eventSync, 20) { }
     protected override AudioClientStreamFlags GetAudioClientStreamFlags() =>
@@ -147,7 +147,7 @@ public sealed class Pipeline : IWaveProvider, IDisposable
 
     public WaveFormat WaveFormat { get; }
 
-    public Pipeline(MMDevice sink, MMDevice device, Preset preset, Analyzer analyzer)
+    public Pipeline(MMDevice sink, MMDevice device, Preset preset, Analyzer analyzer, double bufferMs = Bridge.DefaultMs, int outputMs = 10)
     {
         this.analyzer = analyzer;
         using (var client = device.AudioClient) WaveFormat = client.MixFormat;
@@ -164,11 +164,11 @@ public sealed class Pipeline : IWaveProvider, IDisposable
                   || (inFormat is WaveFormatExtensible x && x.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT));
         if (!inFloat && inFormat.BitsPerSample != 16)
             throw new InvalidOperationException($"{Devices.Name(sink)}: unsupported format ({inFormat})");
-        Bridge = new Bridge(inFormat.SampleRate, outRate);
+        Bridge = new Bridge(inFormat.SampleRate, outRate, bufferMs);
 
         try
         {
-            output = new WasapiOut(device, AudioClientShareMode.Shared, true, 20);
+            output = new WasapiOut(device, AudioClientShareMode.Shared, true, outputMs);
             output.PlaybackStopped += (_, e) => { if (e.Exception != null && !disposed) Failed?.Invoke(e.Exception); };
             output.Init(this);
             try { capture.StartRecording(); }

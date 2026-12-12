@@ -101,6 +101,7 @@ public sealed class Settings
 
     // Windows only.
     public string Theme { get; set; } = "system";           // "system" (follow Windows), "dark" or "light"
+    public double BufferMs { get; set; }                    // buffer length this machine turned out to need; 0 = not learned yet
     public string Sink { get; set; } = "";                  // pass-through device id; "" = pick automatically
     public string Output { get; set; } = "";                // last real output: recovers the default after a crash
 

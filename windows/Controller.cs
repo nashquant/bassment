@@ -375,7 +375,7 @@ public sealed class Controller : IMMNotificationClient
                 Save(); // the watchdog reads the real output from disk if we die
                 Watchdog.Start();
                 SetDefault(sink.ID);
-                pipeline = new Pipeline(sink, dev, Effective, Analyzer);
+                pipeline = new Pipeline(sink, dev, Effective, Analyzer, Math.Clamp(S.BufferMs, Bridge.DefaultMs, 60));
                 pipeline.Failed += e => ui.InvokeAsync(() => PipelineFailed(e));
                 SampleRate = pipeline.SampleRate;
                 Status = "Active";
@@ -601,6 +601,13 @@ public sealed class Controller : IMMNotificationClient
         RunAuto();
         RunSleepTimer();
         if (windowOpen || S.AppVolumes.Count > 0) RefreshApps();
+        if (pipeline is { } live && live.Bridge.TargetMs > Math.Max(S.BufferMs, Bridge.DefaultMs) + 0.5)
+        {
+            // A dropout made the buffer longer. Remember it, so this machine does not have to find out again.
+            S.BufferMs = Math.Round(live.Bridge.TargetMs);
+            Log.Write($"dropout: buffer is now {S.BufferMs:0} ms");
+            Save();
+        }
         if (Log.Debug && pipeline is { } p)
             Log.Write($"peak={Analyzer.Peak():0.0000} fill={p.Bridge.FillMs:0.0}/{p.Bridge.TargetMs:0} ms adj={p.Bridge.Adjust * 1e6:0} ppm underruns={p.Bridge.Underruns}");
     }

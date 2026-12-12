@@ -46,26 +46,28 @@ real output. That output must make no sound of its own: a virtual one (Steam Str
 are picked automatically) or any output with nothing plugged in, chosen under "Windows setup".
 
 ```powershell
-cd windows
-dotnet build -c Release             # needs the .NET SDK 6 or later
-bin\Release\net6.0-windows\Bassment.exe
-.\install.ps1                       # builds, installs to %LOCALAPPDATA%\Programs\Bassment and restarts it
+windows\install
 ```
+
+That one command builds Bassment, installs it to `%LOCALAPPDATA%\Programs\Bassment` and starts it; run it again
+to update. It needs the [.NET SDK](https://dotnet.microsoft.com/download) 6 or later.
 
 | Command | What it does |
 | --- | --- |
 | `Bassment.exe --tray` | Starts hidden in the tray ("Start with Windows" uses this). |
 | `Bassment.exe --quit` | Asks the running Bassment to quit cleanly. |
 | `Bassment.exe --selftest \| Out-Host` | Checks the DSP and settings logic. |
-| `Bassment.exe --looptest \| Out-Host` | Plays a quiet 1 kHz tone through the real devices and checks that a +6 dB band arrives 6 dB louder. `--soak 60` watches for dropouts instead; `--sink <name>` tries another pass-through device. |
+| `Bassment.exe --looptest \| Out-Host` | Plays a quiet 1 kHz tone through the real devices and checks that a +6 dB band arrives 6 dB louder. `--soak 60` watches for dropouts instead, `--delay` measures the added delay; `--sink <name>` tries another pass-through device. |
 | `Bassment.exe --snapshot out.png` | Renders the window to a PNG without touching audio. |
 
 Settings and log: `%APPDATA%\Bassment\`. `BASSMENT_DEBUG=1` logs signal peak and buffer state every 2 s.
 
 What differs from the Mac app:
 
-- Sound arrives roughly 60 ms later (capture, a 30 ms buffer between the two device clocks, playback). Fine for
-  music; noticeable in rhythm games.
+- Sound arrives 30 to 45 ms later (measured with `--looptest --delay`). Windows hands audio over in 10 ms pieces
+  when capturing and again when playing, and a 12 ms buffer sits between the two device clocks; the buffer grows
+  by 6 ms whenever a dropout shows it was too short, and the new length is remembered. Fine for music and video;
+  noticeable in rhythm games.
 - Volume keys act on the pass-through device; Bassment mirrors its volume and mute onto the real output and
   undoes the pass-through device's own attenuation, so the level is set once.
 - Picking another output in Windows while the EQ is on makes Bassment follow it and take the default back.

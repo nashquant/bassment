@@ -146,11 +146,11 @@ public sealed class Limiter
 
     public Limiter(double fs)
     {
-        int look = (int)(fs * 0.004);
+        int look = (int)(fs * 0.0015); // look-ahead is delay: 1.5 ms is enough for the attack below
         dl = new float[look];
         dr = new float[look];
         hold = look;
-        attack = 1 - MathF.Exp(-1 / (float)(fs * 0.0008));
+        attack = 1 - MathF.Exp(-1 / (float)(fs * 0.0003));
         release = 1 - MathF.Exp(-1 / (float)(fs * 0.12));
     }
 
@@ -284,15 +284,20 @@ public sealed class Bridge
     double avgFill, setpoint, settleSum;
     int settle;
     bool priming = true;
-    long starvedAt, lastWriteTick, maxGap;
+    long starvedAt, startedAt, lastWriteTick, maxGap;
     int targetFrames;
 
     public int Underruns { get; private set; }
+    public int StartSlips { get; private set; }
     public double TargetMs => targetFrames * 1000.0 / inRate;
     public double FillMs => avgFill * 1000.0 / inRate;
     public double Adjust { get; private set; }
 
-    public Bridge(double inRate, double outRate, double targetMs = 30)
+    /// Windows hands audio over in 10 ms pieces on both sides. 12 ms is the least that rides out that
+    /// rhythm on a quiet machine; every underrun adds 6 ms, so a busier one settles a little higher.
+    public const double DefaultMs = 12;
+
+    public Bridge(double inRate, double outRate, double targetMs = DefaultMs)
     {
         this.inRate = inRate;
         this.outRate = outRate;
@@ -339,20 +344,33 @@ public sealed class Bridge
         long avail = Volatile.Read(ref written) - read;
         if (priming)
         {
-            if (avail >= targetFrames)
+            long now = Environment.TickCount64;
+            // The same test twice: once the stumble has made the target longer, wait for that much.
+            for (int pass = 0; pass < 2 && priming && avail >= targetFrames; pass++)
             {
-                Volatile.Write(ref read, read + (avail - targetFrames)); // start exactly at the target
-                avail = targetFrames;
-                priming = false;
-                avgFill = setpoint = targetFrames;
-                settle = Settle;
-                settleSum = 0;
-                // We ran dry although the source never paused: an underrun, not the end of a sound. Buffer more.
-                if (starvedAt != 0 && Environment.TickCount64 - starvedAt < 250 && Volatile.Read(ref maxGap) < 45)
+                if (pass == 1)
                 {
-                    Underruns++;
-                    targetFrames = Math.Min(targetFrames + (int)(inRate * 0.010), (int)(inRate * 0.100));
+                    Volatile.Write(ref read, read + (avail - targetFrames)); // start exactly at the target
+                    avail = targetFrames;
+                    priming = false;
+                    avgFill = setpoint = targetFrames;
+                    settle = Settle;
+                    settleSum = 0;
+                    break;
                 }
+                // We ran dry although the source never paused: an underrun, not the end of a sound.
+                if (starvedAt != 0 && now - starvedAt < 250 && Volatile.Read(ref maxGap) < 45)
+                {
+                    // Windows delivers the first packets of a sound unevenly. A stumble there says nothing
+                    // about the steady rhythm, so only one after the start makes the buffer longer.
+                    if (now - startedAt < 500) StartSlips++;
+                    else
+                    {
+                        Underruns++;
+                        targetFrames = Math.Min(targetFrames + (int)(inRate * 0.006), (int)(inRate * 0.100));
+                    }
+                }
+                else if (starvedAt == 0 || now - starvedAt >= 250) startedAt = now; // a new sound begins
                 starvedAt = 0;
             }
         }
@@ -368,7 +386,12 @@ public sealed class Bridge
                 // The fill saw-tooths with every capture packet, and where we started in that cycle is chance.
                 // Watch it for a second first, then hold whatever its average turned out to be.
                 settleSum += avail;
-                if (--settle == 0) avgFill = setpoint = settleSum / Settle;
+                // A late burst after a stumble can leave far more than the target: let that drain, slowly.
+                if (--settle == 0)
+                {
+                    avgFill = settleSum / Settle;
+                    setpoint = Math.Min(avgFill, targetFrames + inRate * 0.003);
+                }
             }
             else avgFill += (avail - avgFill) * 0.02;
         }

@@ -394,10 +394,121 @@ public sealed class Tone : IWaveProvider
     }
 }
 
+/// Records one channel of a device's loopback with a time for every sample.
+sealed class Recorder : IDisposable
+{
+    public readonly List<float> X = new();
+    public double Start = double.MaxValue; // wall-clock time of sample 0
+    public readonly double Rate;
+    readonly EventLoopback capture;
+    readonly System.Diagnostics.Stopwatch clock;
+    readonly int ch;
+    long frames;
+
+    public Recorder(MMDevice device, System.Diagnostics.Stopwatch clock)
+    {
+        this.clock = clock;
+        capture = new EventLoopback(device, true);
+        (int rate, ch) = Devices.FloatFormat(capture.WaveFormat, "loopback");
+        Rate = rate;
+        capture.DataAvailable += (_, e) =>
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            var f = MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded));
+            lock (X)
+            {
+                for (int i = 0; i + ch <= f.Length; i += ch) X.Add(f[i]);
+                frames += f.Length / ch;
+                // A packet can only arrive late, never early: the earliest estimate is the true start.
+                Start = Math.Min(Start, now - frames / Rate);
+            }
+        };
+        capture.StartRecording();
+    }
+
+    public void Dispose() { try { capture.StopRecording(); } catch { } capture.Dispose(); }
+}
+
+/// Quiet white noise: its own echo is easy to find even while other sounds play.
+sealed class Hiss : IWaveProvider
+{
+    readonly int channels;
+    uint seed = 0x1234_5678;
+    public WaveFormat WaveFormat { get; }
+    public Hiss(WaveFormat format) { WaveFormat = format; (_, channels) = Devices.FloatFormat(format, "noise"); }
+
+    public int Read(byte[] buffer, int offset, int count)
+    {
+        var dst = MemoryMarshal.Cast<byte, float>(buffer.AsSpan(offset, count));
+        for (int i = 0; i < dst.Length / channels; i++)
+        {
+            seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+            float v = (int)seed * (0.02f / 2147483648f);
+            for (int k = 0; k < channels; k++) dst[i * channels + k] = k < 2 ? v : 0;
+        }
+        return count;
+    }
+}
+
 /// End to end on the real devices: plays a quiet 1 kHz tone into the pass-through device, records what
 /// reaches the real output, and checks that a +6 dB EQ band makes it 6 dB louder there.
 public static class LoopTest
 {
+    /// "--delay": how much later a sound reaches the real output than it reached the pass-through device.
+    /// Plays quiet noise, records both devices against one clock, and finds the shift that lines them up.
+    /// "--buffer <ms>" and "--out <ms>" try other buffer sizes.
+    static int Delay(MMDevice sink, MMDevice dev, string[] args)
+    {
+        double Arg(string name, double fallback)
+        {
+            int i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length && double.TryParse(args[i + 1], out double v) ? v : fallback;
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var pipeline = args.Contains("--buffer") || args.Contains("--out")
+            ? new Pipeline(sink, dev, new Preset(), new Analyzer(), Arg("--buffer", Bridge.DefaultMs), (int)Arg("--out", 10))
+            : new Pipeline(sink, dev, new Preset(), new Analyzer());
+        WaveFormat sinkFormat;
+        using (var client = sink.AudioClient) sinkFormat = client.MixFormat;
+        using var play = new WasapiOut(sink, AudioClientShareMode.Shared, true, 50);
+        play.Init(new Hiss(sinkFormat));
+        using var a = new Recorder(sink, clock);
+        using var b = new Recorder(dev, clock);
+        if (a.Rate != b.Rate) { Console.WriteLine("FAIL the two devices run at different rates; delay not measured"); return 2; }
+        play.Play();
+        int seconds = (int)Arg("--seconds", 6);
+        Thread.Sleep(seconds * 1000);
+        play.Stop();
+        float[] xa, xb;
+        double startA, startB;
+        lock (a.X) { xa = a.X.ToArray(); startA = a.Start; }
+        lock (b.X) { xb = b.X.ToArray(); startB = b.Start; }
+        double rate = a.Rate;
+        int offset = (int)Math.Round((startA - startB) * rate); // same instant: xa[i] and xb[i + offset]
+        var delays = new List<double>();
+        for (double from = 1.5; from + 1 <= seconds - 0.5; from += 1) // one reading per second of noise
+        {
+            int i0 = (int)(from * rate), len = (int)rate;
+            double best = 0;
+            int bestLag = 0;
+            for (int lag = -(int)(0.01 * rate); lag <= (int)(0.15 * rate); lag++)
+            {
+                int j0 = i0 + offset + lag;
+                if (j0 < 0 || j0 + len > xb.Length || i0 + len > xa.Length) continue;
+                double sum = 0;
+                for (int i = 0; i < len; i += 5) sum += xa[i0 + i] * xb[j0 + i];
+                if (Math.Abs(sum) > best) { best = Math.Abs(sum); bestLag = lag; }
+            }
+            delays.Add(bestLag * 1000.0 / rate);
+        }
+        if (delays.Count == 0) { Console.WriteLine("FAIL nothing recorded"); return 1; }
+        delays.Sort();
+        var q = pipeline.Bridge;
+        Console.WriteLine($"added delay: {delays[delays.Count / 2]:0.0} ms  (readings {string.Join(" ", delays.Select(d => d.ToString("0.0")))})");
+        Console.WriteLine($"buffer {q.FillMs:0.0}/{q.TargetMs:0} ms, underruns {q.Underruns}, start slips {q.StartSlips}");
+        return 0;
+    }
+
     public static int Run()
     {
         var en = new MMDeviceEnumerator();
@@ -414,6 +525,7 @@ public static class LoopTest
         Console.WriteLine($"output:       {(dev != null ? Devices.Name(dev) : "none")}");
         if (sink == null || dev == null || sink.ID == dev.ID) { Console.WriteLine("FAIL need a pass-through device and a different output"); return 2; }
 
+        if (args.Contains("--delay")) return Delay(sink, dev, args);
         var recorded = new List<float>();
         using var pipeline = new Pipeline(sink, dev, new Preset(), new Analyzer());
         using var record = new WasapiLoopbackCapture(dev);
@@ -435,15 +547,18 @@ public static class LoopTest
         if (soak > 0)
         {
             play.Play();
+            int early = 0; // dropouts while the buffer was still finding its length
             for (int t = 0; t < soak; t += 5)
             {
                 Thread.Sleep(5000);
                 var q = pipeline.Bridge;
+                if (t + 5 <= soak / 3) early = q.Underruns;
                 Console.WriteLine($"{t + 5,4} s  buffer {q.FillMs:0.0}/{q.TargetMs:0} ms, clock correction {q.Adjust * 1e6:0} ppm, underruns {q.Underruns}");
             }
             play.Stop();
-            Console.WriteLine(pipeline.Bridge.Underruns == 0 ? "ok   no dropouts" : "FAIL dropouts");
-            return pipeline.Bridge.Underruns == 0 ? 0 : 1;
+            int late = pipeline.Bridge.Underruns - early;
+            Console.WriteLine(late > 0 ? "FAIL dropouts" : early > 0 ? $"ok   no dropouts once the buffer had grown to {pipeline.Bridge.TargetMs:0} ms" : "ok   no dropouts");
+            return late == 0 ? 0 : 1;
         }
 
         var volume = sink.AudioEndpointVolume;
