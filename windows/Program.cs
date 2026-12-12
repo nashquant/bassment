@@ -284,6 +284,12 @@ public static class SelfTest
         Expect(mac.Presets[0].Bands[0].Kind == FilterKind.lowShelf && mac.Presets[0].Room == Room.mediumHall
                && Controller.CustomId(mac.Presets[0]) == mac.Style, "reads the Mac app's settings.json");
 
+        Expect(Genre.All.Length == 25 && Genre.All.All(g => g.Gains.Length == Genre.Freqs.Length && g.Id != "" && g.Name != "")
+               && Genre.Find("flat")!.Gains.All(v => v == 0) && Genre.Find("bassBooster")!.Gains[0] == 11 && Genre.GraphicQ == 2.87f,
+               "presets.json: 25 presets on the 10 graphic bands");
+        Expect(AutoEqFile.Parse("Preamp: -6 dB\r\nFilter 1: ON HPQ Fc 30 Hz Q 0.7\nFilter 2: OFF PK Fc 100 Hz Gain 1 dB Q 1\nFilter 3: ON LS Fc 1e2 Hz Gain -1.5 dB\nFilter 4: ON PK Fc abc Hz Gain 1 dB Q 1")
+               is { Count: 2 } two && two[0].Kind == FilterKind.highPass && two[0].Q == 0.7f && two[1].Kind == FilterKind.lowShelf
+               && two[1].Freq == 100 && two[1].Gain == -1.5f && two[1].Q == 0.71f, "AutoEQ parser skips what it cannot use");
         var parsed = AutoEqFile.Parse(AutoEqFile.Known[0].Text);
         Expect(parsed.Count == 10 && parsed[0].Kind == FilterKind.lowShelf && parsed[1].Freq == 9465 && parsed[1].Q == 3.34f, "AutoEQ parse");
 

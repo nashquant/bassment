@@ -607,16 +607,16 @@ public sealed class EqGraph : FrameworkElement
         }
 
         // Final curve, preamp excluded so the shape reads around 0 dB.
-        var filters = c.Effective.Bands.Select(b => Biquad.Make(b, c.SampleRate)).ToArray();
+        var freqs = new double[(int)(w / 2) + 1];
+        for (int i = 0; i < freqs.Length; i++) freqs[i] = Freq(i * 2, w);
+        var gains = Curve.ResponseDb(c.Effective.Bands, 0, freqs, c.SampleRate);
         var curve = new StreamGeometry();
         using (var g = curve.Open())
         {
-            for (double px = 0; px <= w; px += 2)
+            for (int i = 0; i < gains.Length; i++)
             {
-                double f = Freq(px, w), db = 0;
-                foreach (var q in filters) db += q.MagnitudeDb(f, c.SampleRate);
-                var pt = new Point(px, Math.Clamp(Y(db, h), -50, h + 50));
-                if (px == 0) g.BeginFigure(pt, false, false); else g.LineTo(pt, true, true);
+                var pt = new Point(i * 2, Math.Clamp(Y(gains[i], h), -50, h + 50));
+                if (i == 0) g.BeginFigure(pt, false, false); else g.LineTo(pt, true, true);
             }
         }
         dc.DrawGeometry(null, CurvePen, curve);

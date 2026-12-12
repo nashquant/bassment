@@ -28,6 +28,20 @@ Debug: `open --env BASSMENT_DEBUG=1 --stderr /path/log build/Bassment.app` logs 
 
 Settings: `~/Library/Application Support/Bassment/settings.json`.
 
+## Shared core
+
+What is plain arithmetic, and so the same on every platform, exists once in `core/` and both apps use it:
+
+- `core/presets.json`: the graphic EQ's bands, the one-click presets and the known headphone corrections.
+  Add or change a preset here and both apps have it.
+- `core/src`, `core/include/bassment_core.h`: a small C library (C99, only `<math.h>`) with the filter
+  formulas and the EQ curve, the AutoEQ file parser, auto mode and the sleep-sound generators.
+
+The macOS app builds the library as a Swift package target and imports it (`import BassmentCore`). The Windows
+app builds it into `bassment_core.dll` and calls it from C#. Capture, playback, devices and the UI stay in each
+app, as do the things only Windows needs to compute itself (its filters run in C#, with the core's coefficients;
+on the Mac, Apple's EQ unit does the filtering).
+
 ## Windows
 
 A separate app in `windows/` (C#, WPF, WASAPI through NAudio) with the same presets, sliders, AutoEQ correction,
@@ -50,7 +64,9 @@ windows\install
 ```
 
 That one command builds Bassment, installs it to `%LOCALAPPDATA%\Programs\Bassment` and starts it; run it again
-to update. Building needs the [.NET SDK](https://dotnet.microsoft.com/download) 6 or later. The result is a single
+to update. Building needs the [.NET SDK](https://dotnet.microsoft.com/download) 6 or later and a C compiler for the
+shared core: Visual Studio or its Build Tools with "Desktop development with C++", or clang or gcc on `PATH`
+(`windows\build-core.cmd` finds it). The result is a single
 file, `windows\build\Bassment.exe` (about 65 MB, 64-bit), with the .NET runtime inside: copy it to any Windows 10
 or 11 PC and it runs with nothing else installed.
 
