@@ -434,6 +434,7 @@ public sealed class Analyzer
     readonly float[] ring = new float[Size];
     volatile int head;
     float[] smooth = Array.Empty<float>();
+    readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
     /// Audio thread. Racy by design: the UI reads a slightly torn snapshot at worst.
     public void Write(float[] l, float[] r, int frames)
@@ -539,8 +540,11 @@ public sealed class Analyzer
             for (int i = b0; i <= b1; i++) m = Math.Max(m, mags[i]);
             result[p] = 10 * MathF.Log10(Math.Max(m, 1e-12f)) - reference;
         }
+        // Peaks jump up at once and fall at 30 dB per second, whatever the frame rate.
+        float fall = 30 * (float)Math.Min(clock.Elapsed.TotalSeconds, 0.25);
+        clock.Restart();
         if (smooth.Length != points) smooth = result;
-        for (int i = 0; i < points; i++) smooth[i] = result[i] > smooth[i] ? result[i] : Math.Max(result[i], smooth[i] - 1.5f);
+        for (int i = 0; i < points; i++) smooth[i] = result[i] > smooth[i] ? result[i] : Math.Max(result[i], smooth[i] - fall);
         return smooth;
     }
 }

@@ -283,12 +283,20 @@ public sealed class Controller : IMMNotificationClient
 
     // MARK: Engine
 
-    /// Candidates for the pass-through device: every active output except the one being listened on.
-    public List<(string id, string name)> SinkChoices() =>
-        Devices.Outputs(en).Where(d => d.ID != OutputId).Select(d => (d.ID, Devices.Name(d))).ToList();
+    // Asking Windows for the device list takes hundreds of milliseconds, and the window refreshes on every
+    // slider tick: the list is read when devices change, never per refresh.
+    List<(string id, string name)> outputs = new();
 
-    public List<(string id, string name)> OutputChoices() =>
-        Devices.Outputs(en).Where(d => d.ID != sink?.ID).Select(d => (d.ID, Devices.Name(d))).ToList();
+    void RefreshDevices()
+    {
+        try { outputs = Devices.Outputs(en).Select(d => (d.ID, Devices.Name(d))).ToList(); }
+        catch { outputs = new(); }
+    }
+
+    /// Candidates for the pass-through device: every active output except the one being listened on.
+    public List<(string id, string name)> SinkChoices() => outputs.Where(d => d.id != OutputId).ToList();
+
+    public List<(string id, string name)> OutputChoices() => outputs.Where(d => d.id != sink?.ID).ToList();
 
     public void ChooseSink(string id)
     {
@@ -338,6 +346,7 @@ public sealed class Controller : IMMNotificationClient
     public void Rebuild()
     {
         if (closed) return;
+        RefreshDevices();
         if (Passive)
         {
             sink = Devices.FindSink(en, S.Sink);
@@ -654,7 +663,7 @@ public sealed class Controller : IMMNotificationClient
             bool lost = newState != DeviceState.Active && (deviceId == OutputId || deviceId == sink?.ID);
             bool waiting = newState == DeviceState.Active && S.Enabled && pipeline == null;
             if (lost || waiting) Rebuild();
-            else Fire(); // device lists in the UI
+            else { RefreshDevices(); Fire(); } // device lists in the UI
         });
     }
 

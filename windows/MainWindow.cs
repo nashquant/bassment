@@ -47,6 +47,7 @@ public sealed class MainWindow : Window
     readonly CheckBox autostart = new() { Content = "Start with Windows (in the tray)", Margin = new Thickness(0, 8, 0, 0) };
     readonly Expander setup;
     string presetKey = "", editorKey = "", appsKey = "";
+    bool autostartOn = Autostart.IsOn;
     readonly List<Action> editorRefresh = new(), appsRefresh = new();
 
     public MainWindow(Controller controller)
@@ -104,10 +105,14 @@ public sealed class MainWindow : Window
         Refresh();
         if (c.SinkName == "") setup.IsExpanded = true; // nothing works until a pass-through device is chosen
 
-        var frames = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
-        frames.Tick += (_, _) => { if (IsVisible && WindowState != WindowState.Minimized) graph.InvalidateVisual(); };
-        frames.Start();
-        IsVisibleChanged += (_, _) => c.WindowOpen = IsVisible;
+        // Redraw the graph with the display, only while the window can be seen: a hidden graph costs CPU for nothing.
+        void Frame(object? sender, EventArgs e) { if (WindowState != WindowState.Minimized) graph.InvalidateVisual(); }
+        IsVisibleChanged += (_, _) =>
+        {
+            c.WindowOpen = IsVisible;
+            CompositionTarget.Rendering -= Frame;
+            if (IsVisible) CompositionTarget.Rendering += Frame;
+        };
     }
 
     // MARK: Small builders
@@ -212,7 +217,7 @@ public sealed class MainWindow : Window
         correctionOn.Click += (_, _) => c.Change(_ => c.Device.CorrectionOn = correctionOn.IsChecked == true);
         sinkBox.SelectionChanged += (_, _) => { if (!updating && sinkBox.SelectedItem is ComboBoxItem i) c.ChooseSink((string)i.Tag); };
         outputBox.SelectionChanged += (_, _) => { if (!updating && outputBox.SelectedItem is ComboBoxItem i) c.ChooseOutput((string)i.Tag); };
-        autostart.Click += (_, _) => Autostart.Set(autostart.IsChecked == true);
+        autostart.Click += (_, _) => { Autostart.Set(autostart.IsChecked == true); autostartOn = Autostart.IsOn; };
     }
 
     void ImportCorrection()
@@ -303,7 +308,7 @@ public sealed class MainWindow : Window
             sinks.Insert(0, ("", c.S.Sink == "" && c.SinkName != "" ? $"Automatic ({c.SinkName})" : "Automatic"));
             FillDevices(sinkBox, sinks, s.Sink);
             FillDevices(outputBox, c.OutputChoices(), c.OutputId);
-            autostart.IsChecked = Autostart.IsOn;
+            autostart.IsChecked = autostartOn;
         }
         finally { updating = false; }
     }

@@ -122,6 +122,12 @@ public static class Program
         var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
         enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
         using (var f = System.IO.File.Create(args[i + 1])) enc.Save(f);
+        // How long one settings change takes to reach every control: this is what a slider drag feels like.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int k = 0; k < 50; k++) c.Change(s => s.Bass = k % 2);
+        c.Change(s => s.Bass = 0);
+        AttachConsole(-1);
+        Console.WriteLine($"window refresh: {watch.Elapsed.TotalMilliseconds / 51:0.00} ms per change");
         window.Quitting = true;
         window.Close();
         return 0;
