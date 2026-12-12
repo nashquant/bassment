@@ -19,8 +19,8 @@ public sealed class MainWindow : Window
     bool updating;
     public bool Quitting;
 
-    static readonly Brush Orange = new SolidColorBrush(Color.FromRgb(0xF0, 0x8A, 0x1C));
-    static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x70));
+    static readonly Brush Orange = Theme.Peach;
+    static readonly Brush Dim = Theme.Subtext;
     static readonly int[] TimerMinutes = { 0, 5, 10, 15, 30, 60, 90, 120, 180, 300, 480 };
 
     readonly CheckBox enabled = new() { Content = "On", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -58,6 +58,9 @@ public sealed class MainWindow : Window
         Height = 820;
         MinWidth = 480;
         MinHeight = 400;
+        Background = Theme.Base;
+        Foreground = Theme.Text;
+        SourceInitialized += (_, _) => Theme.DarkTitleBar(this);
         graph = new EqGraph(c) { Height = 200, Margin = new Thickness(0, 14, 0, 0) };
 
         var root = new StackPanel { Margin = new Thickness(16) };
@@ -419,7 +422,7 @@ public sealed class MainWindow : Window
         gainText.TextAlignment = TextAlignment.Right;
         var q = new TextBox { Width = 44, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Q" };
         Commit(q, () => { if (Number(q.Text) is { } v) c.Change(_ => band.Q = Math.Clamp(v, 0.1f, 30)); });
-        var remove = new Button { Content = "–", Width = 22, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Remove band" };
+        var remove = new Button { Content = "–", Width = 22, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0), ToolTip = "Remove band" };
         remove.Click += (_, _) => c.RemoveBand(band.Id);
 
         var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
@@ -476,7 +479,7 @@ public sealed class MainWindow : Window
                 var slider = new Slider { Minimum = 0, Maximum = 1, Margin = new Thickness(0, 0, 6, 0) };
                 slider.ValueChanged += (_, e) => { if (!updating) c.SetAppVolume(name, (float)e.NewValue); };
                 var value = Text("");
-                var reset = new Button { Content = "↺", Width = 24, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Back to normal volume" };
+                var reset = new Button { Content = "↺", Width = 24, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0), ToolTip = "Back to normal volume" };
                 reset.Click += (_, _) => c.ResetAppVolume(name);
                 var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { value, reset } };
                 value.Width = 36;
@@ -505,16 +508,23 @@ public sealed class EqGraph : FrameworkElement
     readonly Controller c;
     Guid? dragId;
 
-    static readonly Brush Back = Frozen(Color.FromRgb(0x1E, 0x1F, 0x22));
-    static readonly Brush SpectrumFill = Frozen(Color.FromArgb(0x48, 0x40, 0xD0, 0xE0));
-    static readonly Brush PointOn = Frozen(Color.FromRgb(0xF0, 0x8A, 0x1C)), PointOff = Frozen(Colors.Gray);
-    static readonly Brush Label = Frozen(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF));
-    static readonly Pen GridPen = FrozenPen(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), 0.5);
-    static readonly Pen CurvePen = FrozenPen(Color.FromRgb(0xF0, 0x8A, 0x1C), 2);
+    static readonly Brush Back = Theme.Mantle;
+    static readonly Brush SpectrumFill = MakeFill();
+    static readonly Brush PointOn = Theme.Peach, PointOff = Theme.Overlay;
+    static readonly Brush Label = Theme.Overlay;
+    static readonly Pen GridPen = Theme.Line(Theme.Surface1Color, 0.5, 0x90);
+    static readonly Pen SpectrumPen = Theme.Line(Theme.TealColor, 1.2, 0xC0);
+    static readonly Pen CurvePen = Theme.Line(Theme.PeachColor, 2);
     static readonly Typeface Face = new("Segoe UI");
 
-    static Brush Frozen(Color color) { var b = new SolidColorBrush(color); b.Freeze(); return b; }
-    static Pen FrozenPen(Color color, double width) { var p = new Pen(Frozen(color), width); p.Freeze(); return p; }
+    /// Teal that thins out toward the bottom, so the loud part of the spectrum reads first.
+    static Brush MakeFill()
+    {
+        var c = Theme.TealColor;
+        var b = new LinearGradientBrush(Color.FromArgb(0x70, c.R, c.G, c.B), Color.FromArgb(0x12, c.R, c.G, c.B), 90);
+        b.Freeze();
+        return b;
+    }
 
     public EqGraph(Controller controller)
     {
@@ -541,19 +551,37 @@ public sealed class EqGraph : FrameworkElement
                         new Point(X(f, w) + 3, h - 14));
 
         // Spectrum: -90…0 dBFS over the full height.
-        if (c.Pipeline != null)
+        if (c.Pipeline != null || Controller.Passive)
         {
             int pts = Math.Max(16, (int)(w / 3));
             var spec = c.Analyzer.Spectrum(pts, c.SampleRate);
+            Point At(int i) => new((i + 0.5) / pts * w, Math.Clamp(h - (spec[i] + 90) / 90 * h, 0, h));
+            // A curve through the points: each one is a control point, the path passes through the midpoints.
+            void Trace(StreamGeometryContext g, bool stroked)
+            {
+                g.LineTo(new Point(0, At(0).Y), stroked, true);
+                for (int i = 0; i < pts - 1; i++)
+                {
+                    Point a = At(i), b = At(i + 1);
+                    g.QuadraticBezierTo(a, new Point((a.X + b.X) / 2, (a.Y + b.Y) / 2), stroked, true);
+                }
+                g.LineTo(new Point(w, At(pts - 1).Y), stroked, true);
+            }
             var area = new StreamGeometry();
             using (var g = area.Open())
             {
                 g.BeginFigure(new Point(0, h), true, true);
-                for (int i = 0; i < pts; i++)
-                    g.LineTo(new Point((double)i / pts * w, Math.Clamp(h - (spec[i] + 90) / 90 * h, 0, h)), false, false);
+                Trace(g, false);
                 g.LineTo(new Point(w, h), false, false);
             }
+            var outline = new StreamGeometry();
+            using (var g = outline.Open())
+            {
+                g.BeginFigure(new Point(0, At(0).Y), false, false);
+                Trace(g, true);
+            }
             dc.DrawGeometry(SpectrumFill, null, area);
+            dc.DrawGeometry(null, SpectrumPen, outline);
         }
 
         // Final curve, preamp excluded so the shape reads around 0 dB.
@@ -578,7 +606,7 @@ public sealed class EqGraph : FrameworkElement
             var pt = Position(b, w, h);
             double r = dragId == b.Id ? 8 : 6;
             dc.DrawEllipse(b.On ? PointOn : PointOff, null, pt, r, r);
-            var t = new FormattedText((i + 1).ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 8, Brushes.Black, dip);
+            var t = new FormattedText((i + 1).ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 8, Theme.Crust, dip);
             dc.DrawText(t, new Point(pt.X - t.Width / 2, pt.Y - t.Height / 2));
         }
     }

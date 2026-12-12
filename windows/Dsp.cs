@@ -523,28 +523,41 @@ public sealed class Analyzer
     }
 
     /// dBFS (approx.) at `points` log-spaced frequencies from 20 Hz to 20 kHz.
+    /// Each point is the power in a 1/6-octave band around it, read from a line drawn through the FFT bins.
+    /// That keeps the bass (where there are fewer bins than points) from stepping, and the treble
+    /// (hundreds of bins per point) from flickering with whichever single bin is loudest.
     public float[] Spectrum(int points, double fs)
     {
         const int n = DisplaySize;
         var mags = Magnitudes(n);
         float reference = 20 * MathF.Log10(n / 2f);
+        double half = Math.Pow(2, 1.0 / 12);
         var result = new float[points];
         for (int p = 0; p < points; p++)
         {
             result[p] = -120;
-            double f0 = 20 * Math.Pow(1000, (double)p / points), f1 = 20 * Math.Pow(1000, (double)(p + 1) / points);
-            int b0 = Math.Max(1, (int)(f0 / fs * n));
-            int b1 = Math.Min(n / 2 - 1, Math.Max(b0, (int)(f1 / fs * n)));
-            if (b0 > b1) continue;
-            float m = 0;
-            for (int i = b0; i <= b1; i++) m = Math.Max(m, mags[i]);
-            result[p] = 10 * MathF.Log10(Math.Max(m, 1e-12f)) - reference;
+            double fc = 20 * Math.Pow(1000, (p + 0.5) / points);
+            double b0 = Math.Max(1, fc / half / fs * n), b1 = Math.Min(n / 2 - 1, fc * half / fs * n);
+            if (b0 >= b1) continue;
+            int steps = Math.Max(4, (int)Math.Ceiling((b1 - b0) * 2));
+            double step = (b1 - b0) / steps, sum = 0;
+            for (int k = 0; k < steps; k++)
+            {
+                double b = b0 + (k + 0.5) * step;
+                int i = Math.Min((int)b, n / 2 - 2);
+                double f = b - i;
+                sum += (mags[i] * (1 - f) + mags[i + 1] * f) * step;
+            }
+            // 1.5 = the Hann window's noise bandwidth in bins: a full-scale sine sums to 0 dBFS.
+            result[p] = 10 * MathF.Log10(Math.Max((float)(sum / 1.5), 1e-12f)) - reference;
         }
-        // Peaks jump up at once and fall at 30 dB per second, whatever the frame rate.
-        float fall = 30 * (float)Math.Min(clock.Elapsed.TotalSeconds, 0.25);
+        // Rises in about 30 ms, falls at 30 dB per second, whatever the frame rate.
+        float dt = (float)Math.Min(clock.Elapsed.TotalSeconds, 0.25);
         clock.Restart();
+        float rise = 1 - MathF.Exp(-dt / 0.03f), fall = 30 * dt;
         if (smooth.Length != points) smooth = result;
-        for (int i = 0; i < points; i++) smooth[i] = result[i] > smooth[i] ? result[i] : Math.Max(result[i], smooth[i] - fall);
+        for (int i = 0; i < points; i++)
+            smooth[i] = result[i] > smooth[i] ? smooth[i] + (result[i] - smooth[i]) * rise : Math.Max(result[i], smooth[i] - fall);
         return smooth;
     }
 }
