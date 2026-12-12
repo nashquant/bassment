@@ -7,3 +7,5 @@ Licensed under the Apache License, Version 2.0: http://www.apache.org/licenses/L
 
 The headphone correction for Powerbeats Pro 2 comes from AutoEq
 (https://github.com/jaakkopasanen/AutoEq, results/DHRME), MIT License.
+
+The Windows app uses NAudio (https://github.com/naudio/NAudio), MIT License, fetched from NuGet at build time.

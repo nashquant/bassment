@@ -1,6 +1,7 @@
 # Bassment
 
-System-wide EQ for macOS. No driver: it uses Core Audio process taps (macOS 14.2+).
+System-wide EQ for macOS and Windows. No driver: on macOS it uses Core Audio process taps (macOS 14.2+);
+on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
 - 10-band graphic EQ with one-click presets (Bass Booster, Hip-Hop, Electronic, Funk, Jazz, …).
 - Bass / Mid / Treble sliders (±24 dB) on top of any preset.
@@ -26,6 +27,52 @@ swift scripts/icon.swift            # redraws Resources/ (app and menu bar icons
 Debug: `open --env BASSMENT_DEBUG=1 --stderr /path/log build/Bassment.app` logs taps and signal peak.
 
 Settings: `~/Library/Application Support/Bassment/settings.json`.
+
+## Windows
+
+A separate app in `windows/` (C#, WPF, WASAPI through NAudio) with the same presets, sliders, AutoEQ correction,
+custom parametric presets, rooms, limiter, auto mode, per-app volume, sleep sounds and `settings.json` format.
+It lives in the tray; closing the window keeps it running.
+
+```
+apps ─► pass-through device (Windows default while Bassment is on) ─► WASAPI loopback capture
+capture ─► resampler (follows the two device clocks) ─► EQ → room → limiter ─► your real output
+```
+
+Windows has no process taps: an app cannot mute and replace what other apps play. So while the EQ is on,
+Bassment makes an output that nobody listens to the Windows default, captures it, and plays the result on the
+real output. That output must make no sound of its own: a virtual one (Steam Streaming Speakers and VB-CABLE
+are picked automatically) or any output with nothing plugged in, chosen under "Windows setup".
+
+```powershell
+cd windows
+dotnet build -c Release             # needs the .NET SDK 6 or later
+bin\Release\net6.0-windows\Bassment.exe
+.\install.ps1                       # builds, installs to %LOCALAPPDATA%\Programs\Bassment and restarts it
+```
+
+| Command | What it does |
+| --- | --- |
+| `Bassment.exe --tray` | Starts hidden in the tray ("Start with Windows" uses this). |
+| `Bassment.exe --quit` | Asks the running Bassment to quit cleanly. |
+| `Bassment.exe --selftest \| Out-Host` | Checks the DSP and settings logic. |
+| `Bassment.exe --looptest \| Out-Host` | Plays a quiet 1 kHz tone through the real devices and checks that a +6 dB band arrives 6 dB louder. `--soak 60` watches for dropouts instead; `--sink <name>` tries another pass-through device. |
+| `Bassment.exe --snapshot out.png` | Renders the window to a PNG without touching audio. |
+
+Settings and log: `%APPDATA%\Bassment\`. `BASSMENT_DEBUG=1` logs signal peak and buffer state every 2 s.
+
+What differs from the Mac app:
+
+- Sound arrives roughly 60 ms later (capture, a 30 ms buffer between the two device clocks, playback). Fine for
+  music; noticeable in rhythm games.
+- Volume keys act on the pass-through device; Bassment mirrors its volume and mute onto the real output and
+  undoes the pass-through device's own attenuation, so the level is set once.
+- Picking another output in Windows while the EQ is on makes Bassment follow it and take the default back.
+- An app set to a specific output device (not "Default") bypasses the EQ.
+- If Bassment is killed, a small watchdog process puts the real output back as the Windows default.
+- App volume uses Windows' own per-app volume on the pass-through device, keyed by process name.
+- No Audio Unit plugins. Rooms use a built-in Freeverb, not Apple's reverb, so they sound different.
+- The EQ uses the RBJ filters the graph draws, so the curve shown is the curve applied.
 
 ## Known limits
 

@@ -1,0 +1,586 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+
+namespace Bassment;
+
+/// One RBJ cookbook biquad, normalized (a0 = 1). The same coefficients filter the audio and draw the curve.
+public readonly struct Biquad
+{
+    public readonly double B0, B1, B2, A1, A2;
+    public Biquad(double b0, double b1, double b2, double a1, double a2) { B0 = b0; B1 = b1; B2 = b2; A1 = a1; A2 = a2; }
+    public static readonly Biquad Identity = new(1, 0, 0, 0, 0);
+
+    public static Biquad Make(Band b, double fs)
+    {
+        if (!b.On) return Identity;
+        double f0 = Math.Min(Math.Max(b.Freq, 10), fs * 0.45);
+        double A = Math.Pow(10, (b.Kind.HasGain() ? b.Gain : 0) / 40.0);
+        double w0 = 2 * Math.PI * f0 / fs, c = Math.Cos(w0), s = Math.Sin(w0);
+        double q = b.Kind.HasQ() ? Math.Max(b.Q, 0.1) : 1 / Math.Sqrt(2);
+        double al = s / (2 * q), sa = 2 * Math.Sqrt(A) * al;
+        double b0, b1, b2, a0, a1, a2;
+        switch (b.Kind)
+        {
+            case FilterKind.peak:
+                (b0, b1, b2, a0, a1, a2) = (1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
+                break;
+            case FilterKind.lowShelf:
+                (b0, b1, b2) = (A * ((A + 1) - (A - 1) * c + sa), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sa));
+                (a0, a1, a2) = ((A + 1) + (A - 1) * c + sa, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sa);
+                break;
+            case FilterKind.highShelf:
+                (b0, b1, b2) = (A * ((A + 1) + (A - 1) * c + sa), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sa));
+                (a0, a1, a2) = ((A + 1) - (A - 1) * c + sa, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sa);
+                break;
+            case FilterKind.lowPass:
+                (b0, b1, b2, a0, a1, a2) = ((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al);
+                break;
+            case FilterKind.highPass:
+                (b0, b1, b2, a0, a1, a2) = ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
+                break;
+            case FilterKind.bandPass:
+                (b0, b1, b2, a0, a1, a2) = (al, 0, -al, 1 + al, -2 * c, 1 - al);
+                break;
+            default: // notch
+                (b0, b1, b2, a0, a1, a2) = (1, -2 * c, 1, 1 + al, -2 * c, 1 - al);
+                break;
+        }
+        return new Biquad(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
+    }
+
+    public double MagnitudeDb(double f, double fs)
+    {
+        double w = 2 * Math.PI * f / fs;
+        double Mag(double x0, double x1, double x2)
+        {
+            double re = x0 + x1 * Math.Cos(w) + x2 * Math.Cos(2 * w);
+            double im = x1 * Math.Sin(w) + x2 * Math.Sin(2 * w);
+            return re * re + im * im;
+        }
+        return 10 * Math.Log10(Math.Max(Mag(B0, B1, B2), 1e-20) / Math.Max(Mag(1, A1, A2), 1e-20));
+    }
+}
+
+public static class Curve
+{
+    public const int MaxBands = 32;
+
+    public static double BandDb(Band b, double f, double fs) => b.On ? Biquad.Make(b, fs).MagnitudeDb(f, fs) : 0;
+
+    public static double ResponseDb(Preset p, double f, double fs) => p.Preamp + p.Bands.Sum(b => BandDb(b, f, fs));
+
+    /// Negative gain that keeps the curve's highest point at 0 dB, so boosts never clip.
+    public static float AutoPreamp(List<Band> bands)
+    {
+        var p = new Preset { Bands = bands };
+        double peak = 0;
+        for (int i = 0; i < 120; i++) peak = Math.Max(peak, ResponseDb(p, 20 * Math.Pow(1000, i / 119.0), 48000));
+        return (float)-Math.Min(peak, 24);
+    }
+}
+
+/// The EQ itself: a cascade of biquads per channel. Coefficients are swapped atomically from the UI thread.
+public sealed class EqChain
+{
+    sealed class State { public Biquad[] Coefs = Array.Empty<Biquad>(); public float Gain = 1; }
+
+    volatile State state = new();
+    readonly double[] z = new double[Curve.MaxBands * 4]; // per band: L z1, L z2, R z1, R z2
+    float gain = 1;
+
+    public void Set(Preset p, double fs)
+    {
+        state = new State
+        {
+            Coefs = p.Bands.Take(Curve.MaxBands).Select(b => Biquad.Make(b, fs)).ToArray(),
+            Gain = (float)Math.Pow(10, p.Preamp / 20.0),
+        };
+    }
+
+    public void Process(float[] l, float[] r, int n)
+    {
+        var s = state;
+        for (int i = 0; i < n; i++) // preamp glides: no zipper noise when "avoid clipping" moves it
+        {
+            gain += (s.Gain - gain) * 0.002f;
+            l[i] *= gain;
+            r[i] *= gain;
+        }
+        for (int k = 0; k < s.Coefs.Length; k++)
+        {
+            var c = s.Coefs[k];
+            if (c.B0 == 1 && c.B1 == 0 && c.B2 == 0 && c.A1 == 0 && c.A2 == 0) continue;
+            Run(c, l, n, k * 4);
+            Run(c, r, n, k * 4 + 2);
+        }
+    }
+
+    void Run(in Biquad c, float[] x, int n, int zi)
+    {
+        double z1 = z[zi], z2 = z[zi + 1];
+        for (int i = 0; i < n; i++) // transposed direct form II
+        {
+            double v = x[i];
+            double y = c.B0 * v + z1;
+            z1 = c.B1 * v - c.A1 * y + z2;
+            z2 = c.B2 * v - c.A2 * y;
+            x[i] = (float)y;
+        }
+        // Denormals after a long silence would cost CPU.
+        z[zi] = Math.Abs(z1) < 1e-25 ? 0 : z1;
+        z[zi + 1] = Math.Abs(z2) < 1e-25 ? 0 : z2;
+    }
+}
+
+/// Look-ahead peak limiter at the end of the chain: boosted presets do not clip.
+public sealed class Limiter
+{
+    const float Threshold = 0.97f;
+    readonly float[] dl, dr;
+    readonly float attack, release;
+    readonly int hold;
+    int pos, held;
+    float env = 1, peakHeld;
+
+    public Limiter(double fs)
+    {
+        int look = (int)(fs * 0.004);
+        dl = new float[look];
+        dr = new float[look];
+        hold = look;
+        attack = 1 - MathF.Exp(-1 / (float)(fs * 0.0008));
+        release = 1 - MathF.Exp(-1 / (float)(fs * 0.12));
+    }
+
+    public void Process(float[] l, float[] r, int n)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            float peak = Math.Max(Math.Abs(l[i]), Math.Abs(r[i]));
+            if (peak >= peakHeld) { peakHeld = peak; held = hold; } // keep the gain down until the peak has left the delay
+            else if (--held <= 0) peakHeld = peak;
+            float target = peakHeld > Threshold ? Threshold / peakHeld : 1;
+            env += (target - env) * (target < env ? attack : release);
+            float ol = dl[pos] * env, or = dr[pos] * env;
+            dl[pos] = l[i];
+            dr[pos] = r[i];
+            if (++pos == dl.Length) pos = 0;
+            l[i] = Math.Clamp(ol, -1, 1);
+            r[i] = Math.Clamp(or, -1, 1);
+        }
+    }
+}
+
+/// Simulated rooms: a Freeverb (8 combs + 4 all-passes per channel) with one setting per room.
+public sealed class Reverb
+{
+    static readonly int[] CombLen = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
+    static readonly int[] AllLen = { 556, 441, 341, 225 };
+    const int Spread = 23;
+
+    readonly float[][] comb = new float[16][], all = new float[8][];
+    readonly int[] combPos = new int[16], allPos = new int[8];
+    readonly float[] combLP = new float[16];
+    volatile float feedback = 0.84f, damp = 0.2f, mix;
+    volatile bool bypass = true;
+    bool wasBypassed = true;
+
+    public Reverb(double fs)
+    {
+        double k = fs / 44100;
+        for (int ch = 0; ch < 2; ch++)
+        {
+            for (int i = 0; i < 8; i++) comb[ch * 8 + i] = new float[(int)((CombLen[i] + ch * Spread) * k)];
+            for (int i = 0; i < 4; i++) all[ch * 4 + i] = new float[(int)((AllLen[i] + ch * Spread) * k)];
+        }
+    }
+
+    /// (room size, damping), both 0…1.
+    static (float size, float damp) Shape(Room r) => r switch
+    {
+        Room.smallRoom => (0.30f, 0.60f),
+        Room.mediumRoom => (0.50f, 0.50f),
+        Room.largeRoom => (0.65f, 0.50f),
+        Room.mediumChamber => (0.60f, 0.30f),
+        Room.mediumHall => (0.80f, 0.40f),
+        Room.largeHall => (0.90f, 0.40f),
+        Room.plate => (0.75f, 0.10f),
+        Room.cathedral => (0.97f, 0.30f),
+        _ => (0.5f, 0.5f),
+    };
+
+    public void Set(Room room, float mixPercent)
+    {
+        var (size, d) = Shape(room);
+        feedback = size * 0.28f + 0.7f;
+        damp = d * 0.4f;
+        mix = Math.Clamp(mixPercent / 100, 0, 1);
+        bypass = room == Room.off || mix <= 0;
+    }
+
+    public void Process(float[] l, float[] r, int n)
+    {
+        if (bypass) { wasBypassed = true; return; }
+        if (wasBypassed) // no stale tail from the last time the room was on
+        {
+            foreach (var b in comb) Array.Clear(b);
+            foreach (var b in all) Array.Clear(b);
+            Array.Clear(combLP);
+            wasBypassed = false;
+        }
+        float fb = feedback, d = damp, m = mix;
+        for (int i = 0; i < n; i++)
+        {
+            float input = (l[i] + r[i]) * 0.015f;
+            float wl = Channel(input, 0, fb, d), wr = Channel(input, 1, fb, d);
+            l[i] = l[i] * (1 - m) + wl * m * 2;
+            r[i] = r[i] * (1 - m) + wr * m * 2;
+        }
+    }
+
+    float Channel(float input, int ch, float fb, float d)
+    {
+        float sum = 0;
+        for (int k = ch * 8; k < ch * 8 + 8; k++)
+        {
+            var buf = comb[k];
+            float y = buf[combPos[k]];
+            combLP[k] = y * (1 - d) + combLP[k] * d;
+            if (Math.Abs(combLP[k]) < 1e-20f) combLP[k] = 0;
+            buf[combPos[k]] = input + combLP[k] * fb;
+            if (++combPos[k] == buf.Length) combPos[k] = 0;
+            sum += y;
+        }
+        for (int k = ch * 4; k < ch * 4 + 4; k++)
+        {
+            var buf = all[k];
+            float bufOut = buf[allPos[k]];
+            buf[allPos[k]] = sum + bufOut * 0.5f;
+            if (++allPos[k] == buf.Length) allPos[k] = 0;
+            sum = bufOut - sum;
+        }
+        return sum;
+    }
+}
+
+/// Carries audio from the capture clock to the output clock. The two devices never run at exactly the
+/// same rate, so a windowed-sinc resampler nudges its ratio to keep a steady amount of audio buffered.
+public sealed class Bridge
+{
+    const int Taps = 48, Phases = 512, Half = Taps / 2;
+    const int RingFrames = 1 << 16;
+    const int Settle = 100; // reads (about a second) before the clock correction starts
+
+    readonly float[] table = new float[(Phases + 1) * Taps];
+    readonly float[] ring = new float[RingFrames * 2];
+    long written, read; // frames; one writer (capture thread), one reader (render thread)
+
+    readonly double inRate, outRate;
+    float[] buf = new float[8192 * 2];
+    int have = Half;      // frames in buf; starts with silent history
+    double pos = Half - 1; // read position in buf, in frames
+    double avgFill, setpoint, settleSum;
+    int settle;
+    bool priming = true;
+    long starvedAt, lastWriteTick, maxGap;
+    int targetFrames;
+
+    public int Underruns { get; private set; }
+    public double TargetMs => targetFrames * 1000.0 / inRate;
+    public double FillMs => avgFill * 1000.0 / inRate;
+    public double Adjust { get; private set; }
+
+    public Bridge(double inRate, double outRate, double targetMs = 30)
+    {
+        this.inRate = inRate;
+        this.outRate = outRate;
+        targetFrames = (int)(inRate * targetMs / 1000);
+        avgFill = setpoint = targetFrames;
+        double cutoff = Math.Min(1, outRate / inRate);
+        for (int p = 0; p <= Phases; p++)
+        {
+            double sum = 0;
+            for (int t = 0; t < Taps; t++)
+            {
+                double x = (t - (Half - 1)) - (double)p / Phases;
+                double sinc = Math.Abs(x) < 1e-9 ? 1 : Math.Sin(Math.PI * cutoff * x) / (Math.PI * cutoff * x);
+                double u = x / Half; // Blackman window over ±Half
+                double win = Math.Abs(u) >= 1 ? 0 : 0.42 + 0.5 * Math.Cos(Math.PI * u) + 0.08 * Math.Cos(2 * Math.PI * u);
+                double h = cutoff * sinc * win;
+                table[p * Taps + t] = (float)h;
+                sum += h;
+            }
+            for (int t = 0; t < Taps; t++) table[p * Taps + t] /= (float)sum; // unity gain at DC for every phase
+        }
+    }
+
+    /// Capture thread. Interleaved stereo; drops the block if the reader has stalled.
+    public void Write(float[] stereo, int frames)
+    {
+        long w = written, r = Volatile.Read(ref read);
+        if (w - r + frames > RingFrames) return;
+        for (int i = 0; i < frames; i++)
+        {
+            int k = (int)((w + i) & (RingFrames - 1)) * 2;
+            ring[k] = stereo[i * 2];
+            ring[k + 1] = stereo[i * 2 + 1];
+        }
+        Volatile.Write(ref written, w + frames);
+        long now = Environment.TickCount64, gap = now - lastWriteTick;
+        if (gap > Volatile.Read(ref maxGap)) Volatile.Write(ref maxGap, gap);
+        Volatile.Write(ref lastWriteTick, now);
+    }
+
+    /// Render thread. Always fills n frames; silence while there is nothing to play.
+    public void Read(float[] l, float[] r, int n)
+    {
+        long avail = Volatile.Read(ref written) - read;
+        if (priming)
+        {
+            if (avail >= targetFrames)
+            {
+                Volatile.Write(ref read, read + (avail - targetFrames)); // start exactly at the target
+                avail = targetFrames;
+                priming = false;
+                avgFill = setpoint = targetFrames;
+                settle = Settle;
+                settleSum = 0;
+                // We ran dry although the source never paused: an underrun, not the end of a sound. Buffer more.
+                if (starvedAt != 0 && Environment.TickCount64 - starvedAt < 250 && Volatile.Read(ref maxGap) < 45)
+                {
+                    Underruns++;
+                    targetFrames = Math.Min(targetFrames + (int)(inRate * 0.010), (int)(inRate * 0.100));
+                }
+                starvedAt = 0;
+            }
+        }
+        else
+        {
+            if (avail > targetFrames + (long)(inRate * 0.2)) // far behind (render stalled): jump forward
+            {
+                Volatile.Write(ref read, read + (avail - targetFrames));
+                avail = targetFrames;
+            }
+            if (settle > 0)
+            {
+                // The fill saw-tooths with every capture packet, and where we started in that cycle is chance.
+                // Watch it for a second first, then hold whatever its average turned out to be.
+                settleSum += avail;
+                if (--settle == 0) avgFill = setpoint = settleSum / Settle;
+            }
+            else avgFill += (avail - avgFill) * 0.02;
+        }
+
+        Adjust = priming || settle > 0 ? 0 : Math.Clamp((avgFill - setpoint) / inRate * 0.1, -0.003, 0.003);
+        double step = inRate / outRate * (1 + Adjust);
+        int need = (int)Math.Floor(pos + (n - 1) * step) + Half + 1 - have;
+        if (need > 0)
+        {
+            if ((have + need) * 2 > buf.Length) Array.Resize(ref buf, (have + need) * 2 * 2);
+            int real = priming ? 0 : (int)Math.Min(need, avail);
+            for (int i = 0; i < real; i++)
+            {
+                int k = (int)((read + i) & (RingFrames - 1)) * 2;
+                buf[(have + i) * 2] = ring[k];
+                buf[(have + i) * 2 + 1] = ring[k + 1];
+            }
+            Array.Clear(buf, (have + real) * 2, (need - real) * 2);
+            if (real > 0) Volatile.Write(ref read, read + real);
+            have += need;
+            if (!priming && real < need)
+            {
+                priming = true;
+                starvedAt = Environment.TickCount64;
+                Volatile.Write(ref maxGap, 0); // from here on: did the source keep delivering?
+            }
+        }
+
+        for (int i = 0; i < n; i++)
+        {
+            int i0 = (int)pos;
+            double f = (pos - i0) * Phases;
+            int p = (int)f;
+            float a = (float)(f - p);
+            int t0 = p * Taps, t1 = t0 + Taps, b = (i0 - (Half - 1)) * 2;
+            float sl = 0, sr = 0;
+            for (int t = 0; t < Taps; t++)
+            {
+                float h = table[t0 + t] + (table[t1 + t] - table[t0 + t]) * a;
+                sl += buf[b + t * 2] * h;
+                sr += buf[b + t * 2 + 1] * h;
+            }
+            l[i] = sl;
+            r[i] = sr;
+            pos += step;
+        }
+
+        int drop = (int)pos - (Half - 1); // keep the filter's history, discard the rest
+        if (drop > 0)
+        {
+            Array.Copy(buf, drop * 2, buf, 0, (have - drop) * 2);
+            have -= drop;
+            pos -= drop;
+        }
+    }
+}
+
+/// Spectrum analyzer over the last ~370 ms of the source (before EQ).
+public sealed class Analyzer
+{
+    public const int Size = 16384;       // ring, used whole for auto mode's balance
+    public const int DisplaySize = 4096; // the graph uses the latest ~93 ms
+    readonly float[] ring = new float[Size];
+    volatile int head;
+    float[] smooth = Array.Empty<float>();
+
+    /// Audio thread. Racy by design: the UI reads a slightly torn snapshot at worst.
+    public void Write(float[] l, float[] r, int frames)
+    {
+        int h = head;
+        for (int i = 0; i < frames; i++)
+        {
+            ring[h] = (l[i] + r[i]) * 0.5f;
+            h = (h + 1) & (Size - 1);
+        }
+        head = h;
+    }
+
+    public void Clear() => Array.Clear(ring);
+
+    public float Peak()
+    {
+        float m = 0;
+        for (int i = 0; i < Size; i++) m = Math.Max(m, Math.Abs(ring[i]));
+        return m;
+    }
+
+    /// Squared FFT magnitudes (n/2 bins) of the latest n samples, Hann-windowed.
+    /// Scaled like vDSP's real FFT (2× the DFT), so thresholds match the Mac app.
+    float[] Magnitudes(int n)
+    {
+        int h = head;
+        var re = new double[n];
+        var im = new double[n];
+        for (int i = 0; i < n; i++)
+            re[i] = ring[(h - n + i + Size) & (Size - 1)] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / n));
+        Fft(re, im);
+        var mags = new float[n / 2];
+        for (int i = 0; i < n / 2; i++) mags[i] = (float)(4 * (re[i] * re[i] + im[i] * im[i]));
+        return mags;
+    }
+
+    /// In-place radix-2 FFT.
+    public static void Fft(double[] re, double[] im)
+    {
+        int n = re.Length;
+        for (int i = 1, j = 0; i < n; i++)
+        {
+            int bit = n >> 1;
+            for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) { (re[i], re[j]) = (re[j], re[i]); (im[i], im[j]) = (im[j], im[i]); }
+        }
+        for (int len = 2; len <= n; len <<= 1)
+        {
+            double ang = -2 * Math.PI / len, wr = Math.Cos(ang), wi = Math.Sin(ang);
+            for (int i = 0; i < n; i += len)
+            {
+                double cr = 1, ci = 0;
+                for (int k = 0; k < len / 2; k++)
+                {
+                    int a = i + k, b = a + len / 2;
+                    double xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+                    re[b] = re[a] - xr; im[b] = im[a] - xi;
+                    re[a] += xr; im[a] += xi;
+                    double t = cr * wr - ci * wi;
+                    ci = cr * wi + ci * wr;
+                    cr = t;
+                }
+            }
+        }
+    }
+
+    /// Low (30–150 Hz) and high (2–12 kHz) energy relative to mid (150 Hz–2 kHz), in dB.
+    /// Null when the signal is near silence.
+    public (float low, float high)? Balance(double fs)
+    {
+        var mags = Magnitudes(Size);
+        double n = Size;
+        float BandSum(double f0, double f1)
+        {
+            int b0 = Math.Max(1, (int)(f0 / fs * n)), b1 = Math.Min(mags.Length - 1, (int)(f1 / fs * n));
+            float s = 0;
+            for (int i = b0; i <= b1; i++) s += mags[i];
+            return s;
+        }
+        float low = BandSum(30, 150), mid = BandSum(150, 2000), high = BandSum(2000, 12000);
+        // Below roughly -50 dBFS there is no music to judge (pause, silence, fade).
+        if (!(low + mid + high > 1e-5f * (float)(n * n) / 4) || mid <= 0) return null;
+        return (10 * MathF.Log10(Math.Max(low, 1e-12f) / mid), 10 * MathF.Log10(Math.Max(high, 1e-12f) / mid));
+    }
+
+    /// dBFS (approx.) at `points` log-spaced frequencies from 20 Hz to 20 kHz.
+    public float[] Spectrum(int points, double fs)
+    {
+        const int n = DisplaySize;
+        var mags = Magnitudes(n);
+        float reference = 20 * MathF.Log10(n / 2f);
+        var result = new float[points];
+        for (int p = 0; p < points; p++)
+        {
+            result[p] = -120;
+            double f0 = 20 * Math.Pow(1000, (double)p / points), f1 = 20 * Math.Pow(1000, (double)(p + 1) / points);
+            int b0 = Math.Max(1, (int)(f0 / fs * n));
+            int b1 = Math.Min(n / 2 - 1, Math.Max(b0, (int)(f1 / fs * n)));
+            if (b0 > b1) continue;
+            float m = 0;
+            for (int i = b0; i <= b1; i++) m = Math.Max(m, mags[i]);
+            result[p] = 10 * MathF.Log10(Math.Max(m, 1e-12f)) - reference;
+        }
+        if (smooth.Length != points) smooth = result;
+        for (int i = 0; i < points; i++) smooth[i] = result[i] > smooth[i] ? result[i] : Math.Max(result[i], smooth[i] - 1.5f);
+        return smooth;
+    }
+}
+
+/// Auto mode: pulls each track toward the listener's own average tonal balance.
+/// `Short` follows the current track (~8 s), `Reference` learns what the user usually plays (~20 min).
+public sealed class AutoEq
+{
+    public float[]? Short;      // [low, high] relative to mid, dB
+    public float[]? Reference;
+    public int Samples;         // readings behind Reference
+    public float Bass, Treble;  // offsets added to the Bass / Treble sliders
+
+    public const float Limit = 6;       // dB, either way
+    public const float Slew = 0.5f;     // dB per second
+    public const float Strength = 0.7f;
+
+    public AutoEq Clone() => new()
+    {
+        Short = (float[]?)Short?.Clone(), Reference = (float[]?)Reference?.Clone(), Samples = Samples, Bass = Bass, Treble = Treble,
+    };
+
+    public void Update(float low, float high, float dt)
+    {
+        var x = new[] { low, high };
+        Samples++;
+        var s = Short == null ? x : Short.Zip(x, (a, b) => a + (b - a) * Math.Min(1, dt / 12)).ToArray();
+        // Plain mean of everything heard until it spans ~20 min, then a moving average.
+        float alpha = Math.Max(dt / 1200, 1f / Samples);
+        var r = Reference == null ? x : Reference.Zip(x, (a, b) => a + (b - a) * alpha).ToArray();
+        Short = s;
+        Reference = r;
+        bool learned = Samples * dt >= 60; // judge nothing before a minute of music
+        float Step(float current, float dev)
+        {
+            float target = learned ? Math.Clamp(-dev * Strength, -Limit, Limit) : 0;
+            float maxStep = Slew * dt;
+            return current + Math.Clamp(target - current, -maxStep, maxStep);
+        }
+        Bass = Step(Bass, s[0] - r[0]);
+        Treble = Step(Treble, s[1] - r[1]);
+    }
+}
