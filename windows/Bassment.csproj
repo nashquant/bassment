@@ -2,9 +2,15 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <!-- net6.0 so any SDK from 6 up builds it; RollForward runs it on whatever desktop runtime is installed. -->
-    <TargetFramework>net6.0-windows</TargetFramework>
-    <RollForward>Major</RollForward>
+    <!-- Built for whatever .NET SDK is installed (6 or later): the app carries its own copy of that runtime. -->
+    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)-windows</TargetFramework>
+    <!-- One Bassment.exe with the .NET runtime inside: nothing to install on the machine that runs it. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>

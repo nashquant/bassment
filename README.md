@@ -50,7 +50,9 @@ windows\install
 ```
 
 That one command builds Bassment, installs it to `%LOCALAPPDATA%\Programs\Bassment` and starts it; run it again
-to update. It needs the [.NET SDK](https://dotnet.microsoft.com/download) 6 or later.
+to update. Building needs the [.NET SDK](https://dotnet.microsoft.com/download) 6 or later. The result is a single
+file, `windows\build\Bassment.exe` (about 65 MB, 64-bit), with the .NET runtime inside: copy it to any Windows 10
+or 11 PC and it runs with nothing else installed.
 
 | Command | What it does |
 | --- | --- |
