@@ -460,6 +460,38 @@ sealed class Hiss : IWaveProvider
 /// reaches the real output, and checks that a +6 dB EQ band makes it 6 dB louder there.
 public static class LoopTest
 {
+    /// "--exclusive": the "Low delay" path. Takes the output for itself, plays a quiet tone and a sleep
+    /// sound through it for a few seconds, and reports what the device granted. The delay itself cannot be
+    /// measured here: Windows offers no loopback of a device that is in exclusive use.
+    static int ExclusiveTest(MMDevice sink, MMDevice dev)
+    {
+        using var pipeline = new Pipeline(sink, dev, new Preset(), new Analyzer(), 24, exclusive: true);
+        var volume = dev.AudioEndpointVolume;
+        Console.WriteLine($"exclusive granted: {pipeline.Exclusive}; format {pipeline.WaveFormat.SampleRate} Hz, {pipeline.WaveFormat.BitsPerSample}-bit, {pipeline.WaveFormat.Channels} ch; device buffer {Pipeline.ExclusiveMs} ms");
+        Console.WriteLine($"output has its own volume control: {Devices.HasHardwareVolume(volume)}");
+        if (!pipeline.Exclusive) { Console.WriteLine("FAIL the output did not allow exclusive use"); return 1; }
+        WaveFormat sinkFormat;
+        using (var client = sink.AudioClient) sinkFormat = client.MixFormat;
+        using var play = new WasapiOut(sink, AudioClientShareMode.Shared, true, 50);
+        play.Init(new Tone(sinkFormat, 1000, 0.03f));
+        play.Play();
+        Thread.Sleep(4000); // Windows' meter does not see an exclusive stream: listen for the tone
+        var q = pipeline.Bridge;
+        Console.WriteLine($"tone: buffer {q.FillMs:0.0}/{q.TargetMs:0} ms, underruns {q.Underruns}, start slips {q.StartSlips}");
+        using (var sleep = new Ambience(dev, pipeline, SleepSound.brown, 0.05f))
+        {
+            Console.WriteLine($"sleep sound mixed into the pipeline: {sleep.Hosted}");
+            Thread.Sleep(1500);
+        }
+        bool other;
+        try { using var second = new WasapiOut(dev, AudioClientShareMode.Shared, true, 50); WaveFormat mix; using (var c = dev.AudioClient) mix = c.MixFormat; second.Init(new Tone(mix, 1000, 0)); second.Play(); Thread.Sleep(300); other = second.PlaybackState == PlaybackState.Playing; }
+        catch (Exception e) { other = false; Console.WriteLine($"a second stream on the output is refused, as expected: {e.Message.Split('\n')[0]}"); }
+        play.Stop();
+        bool ok = q.Underruns <= 1 && !other;
+        Console.WriteLine(ok ? "ok   low delay path runs" : "FAIL");
+        return ok ? 0 : 1;
+    }
+
     /// "--delay": how much later a sound reaches the real output than it reached the pass-through device.
     /// Plays quiet noise, records both devices against one clock, and finds the shift that lines them up.
     /// "--buffer <ms>" and "--out <ms>" try other buffer sizes.
@@ -531,6 +563,7 @@ public static class LoopTest
         Console.WriteLine($"output:       {(dev != null ? Devices.Name(dev) : "none")}");
         if (sink == null || dev == null || sink.ID == dev.ID) { Console.WriteLine("FAIL need a pass-through device and a different output"); return 2; }
 
+        if (args.Contains("--exclusive")) return ExclusiveTest(sink, dev);
         if (args.Contains("--delay")) return Delay(sink, dev, args);
         var recorded = new List<float>();
         using var pipeline = new Pipeline(sink, dev, new Preset(), new Analyzer());

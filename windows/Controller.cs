@@ -375,11 +375,11 @@ public sealed class Controller : IMMNotificationClient
                 Save(); // the watchdog reads the real output from disk if we die
                 Watchdog.Start();
                 SetDefault(sink.ID);
-                pipeline = new Pipeline(sink, dev, Effective, Analyzer, Math.Clamp(S.BufferMs, Bridge.DefaultMs, 60));
+                pipeline = new Pipeline(sink, dev, Effective, Analyzer, Math.Clamp(S.BufferMs, Bridge.DefaultMs, 60), exclusive: S.LowDelay);
                 pipeline.Failed += e => ui.InvokeAsync(() => PipelineFailed(e));
                 SampleRate = pipeline.SampleRate;
                 Status = "Active";
-                Log.Write($"active: sr={SampleRate:0} buffer={pipeline.Bridge.TargetMs:0} ms");
+                Log.Write($"active: sr={SampleRate:0} buffer={pipeline.Bridge.TargetMs:0} ms{(pipeline.Exclusive ? $", low delay ({pipeline.WaveFormat.BitsPerSample}-bit)" : "")}");
             }
         }
         catch (Exception e)
@@ -391,8 +391,27 @@ public sealed class Controller : IMMNotificationClient
             Log.Write("rebuild failed: " + e);
         }
         HookVolume();
+        // The sleep sounds either have their own stream or ride in the pipeline (low delay): start them
+        // again where they now belong. Taking the output for ourselves also ends their own stream.
+        if (Sleeping && output != null && (ambience == null || ambience.Hosted || LowDelayActive))
+        {
+            ambience?.Dispose();
+            try { ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel * sleepFade); }
+            catch { ambience = null; StopSleep(false); }
+        }
         RefreshApps();
         Fire();
+    }
+
+    /// "Low delay" is on and the output accepted it.
+    public bool LowDelayActive => pipeline?.Exclusive == true;
+
+    public void SetLowDelay(bool on)
+    {
+        if (S.LowDelay == on) return;
+        S.LowDelay = on;
+        Save();
+        Rebuild();
     }
 
     void PipelineFailed(Exception e)
@@ -427,7 +446,7 @@ public sealed class Controller : IMMNotificationClient
         {
             RestoreVolume();
             ambience?.Dispose();
-            try { ambience = new Ambience(dev, SleepSoundValue, S.SleepLevel * sleepFade); }
+            try { ambience = new Ambience(dev, pipeline, SleepSoundValue, S.SleepLevel * sleepFade); }
             catch { ambience = null; StopSleep(false); }
         }
     }
@@ -472,6 +491,16 @@ public sealed class Controller : IMMNotificationClient
         }
         catch { }
         pipeline.InputGain = gain;
+        // In low delay Windows' volume control for the output is skipped along with its mixer. A device
+        // with its own volume control still obeys; for any other, the pipeline sets the level.
+        float volume = 1;
+        try
+        {
+            if (pipeline.Exclusive && outVolume != null && !Devices.HasHardwareVolume(outVolume))
+                volume = outVolume.Mute ? 0 : MathF.Pow(10, Math.Clamp(outVolume.MasterVolumeLevel, -96, 0) / 20);
+        }
+        catch { }
+        pipeline.OutputGain = volume;
     }
 
     static void Mirror(AudioEndpointVolume from, AudioEndpointVolume to)
@@ -514,7 +543,7 @@ public sealed class Controller : IMMNotificationClient
         try
         {
             if (output == null) throw new InvalidOperationException("no output device");
-            ambience = new Ambience(output, SleepSoundValue, S.SleepLevel);
+            ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel);
             Sleeping = true;
             RestartSleepTimer();
         }

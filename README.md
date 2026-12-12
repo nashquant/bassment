@@ -75,7 +75,7 @@ or 11 PC and it runs with nothing else installed.
 | `Bassment.exe --tray` | Starts hidden in the tray ("Start with Windows" uses this). |
 | `Bassment.exe --quit` | Asks the running Bassment to quit cleanly. |
 | `Bassment.exe --selftest \| Out-Host` | Checks the DSP and settings logic. |
-| `Bassment.exe --looptest \| Out-Host` | Plays a quiet 1 kHz tone through the real devices and checks that a +6 dB band arrives 6 dB louder. `--soak 60` watches for dropouts instead, `--delay` measures the added delay; `--sink <name>` tries another pass-through device. |
+| `Bassment.exe --looptest \| Out-Host` | Plays a quiet 1 kHz tone through the real devices and checks that a +6 dB band arrives 6 dB louder. `--soak 60` watches for dropouts instead, `--delay` measures the added delay, `--exclusive` tries the "Low delay" path; `--sink <name>` tries another pass-through device. |
 | `Bassment.exe --snapshot out.png` | Renders the window to a PNG without touching audio. |
 
 Settings and log: `%APPDATA%\Bassment\`. `BASSMENT_DEBUG=1` logs signal peak and buffer state every 2 s.
@@ -86,6 +86,12 @@ What differs from the Mac app:
   when capturing and again when playing, and a 12 ms buffer sits between the two device clocks; the buffer grows
   by 6 ms whenever a dropout shows it was too short, and the new length is remembered. Fine for music and video;
   noticeable in rhythm games.
+- "Low delay" (under "Windows setup", off by default) takes the output in WASAPI exclusive mode: Bassment feeds
+  the device directly, without the Windows mixer and its buffer, which should save 10 to 15 ms (not measurable
+  here: Windows has no loopback of a device in exclusive use). Other apps are still heard, because they play to
+  the pass-through device; only an app set to play to the real output by name goes silent while the EQ is on.
+  The sleep sounds are mixed into the same stream, and Bassment applies the volume itself when the device has no
+  volume control of its own. If the device refuses, Bassment plays the normal way and says so.
 - Volume keys act on the pass-through device; Bassment mirrors its volume and mute onto the real output and
   undoes the pass-through device's own attenuation, so the level is set once.
 - Picking another output in Windows while the EQ is on makes Bassment follow it and take the default back.
