@@ -19,8 +19,14 @@ public sealed class MainWindow : Window
     bool updating;
     public bool Quitting;
 
-    static readonly Brush Orange = Theme.Peach;
-    static readonly Brush Dim = Theme.Subtext;
+    // Colors are named, not held: a named color follows the theme when it changes.
+    const string Orange = "Peach", Dim = "Subtext";
+
+    static T Tint<T>(T element, string color) where T : FrameworkElement
+    {
+        element.SetResourceReference(element is Control ? Control.ForegroundProperty : TextBlock.ForegroundProperty, color);
+        return element;
+    }
     static readonly int[] TimerMinutes = { 0, 5, 10, 15, 30, 60, 90, 120, 180, 300, 480 };
 
     readonly CheckBox enabled = new() { Content = "On", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -43,7 +49,7 @@ public sealed class MainWindow : Window
     readonly StackPanel sleepPlaying = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
     readonly CheckBox correctionOn = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel editor = new(), apps = new();
-    readonly ComboBox sinkBox = new() { Width = 330 }, outputBox = new() { Width = 330 };
+    readonly ComboBox sinkBox = new() { Width = 330 }, outputBox = new() { Width = 330 }, themeBox = new() { Width = 170 };
     readonly CheckBox autostart = new() { Content = "Start with Windows (in the tray)", Margin = new Thickness(0, 8, 0, 0) };
     readonly Expander setup;
     string presetKey = "", editorKey = "", appsKey = "";
@@ -58,9 +64,10 @@ public sealed class MainWindow : Window
         Height = 820;
         MinWidth = 480;
         MinHeight = 400;
-        Background = Theme.Base;
-        Foreground = Theme.Text;
-        SourceInitialized += (_, _) => Theme.DarkTitleBar(this);
+        SetResourceReference(BackgroundProperty, "Base");
+        SetResourceReference(ForegroundProperty, "Text");
+        SourceInitialized += (_, _) => Theme.TitleBar(this);
+        Theme.Changed += () => Theme.TitleBar(this);
         graph = new EqGraph(c) { Height = 200, Margin = new Thickness(0, 14, 0, 0) };
 
         var root = new StackPanel { Margin = new Thickness(16) };
@@ -86,11 +93,11 @@ public sealed class MainWindow : Window
         root.Children.Add(sleepPlaying);
         root.Children.Add(sleepText);
 
-        root.Children.Add(new TextBlock
+        root.Children.Add(Tint(new TextBlock
         {
             Text = "Preset and sliders apply to every output. Each device gets its own correction automatically. Right-click a preset to add it to the tray menu favorites.",
-            TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Dim, Margin = new Thickness(0, 12, 0, 6),
-        });
+            TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 12, 0, 6),
+        }, Dim));
 
         var import = new Button { Content = "Import AutoEQ…", Padding = new Thickness(8, 2, 8, 2) };
         import.Click += (_, _) => ImportCorrection();
@@ -120,11 +127,11 @@ public sealed class MainWindow : Window
 
     // MARK: Small builders
 
-    static TextBlock Text(string s, double size = 12, bool bold = false, Brush? color = null)
+    static TextBlock Text(string s, double size = 12, bool bold = false, string? color = null)
     {
         var t = new TextBlock { Text = s, FontSize = size, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         if (bold) t.FontWeight = FontWeights.SemiBold;
-        if (color != null) t.Foreground = color;
+        if (color != null) Tint(t, color);
         return t;
     }
 
@@ -168,13 +175,14 @@ public sealed class MainWindow : Window
     UIElement SetupPanel()
     {
         var p = new StackPanel();
-        p.Children.Add(new TextBlock
+        p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10), Children = { Fixed("Theme", 90), themeBox } });
+        p.Children.Add(Tint(new TextBlock
         {
-            TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Dim, Margin = new Thickness(0, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 0, 0, 8),
             Text = "Windows cannot change the sound of other apps directly. While Bassment is on, it makes a silent pass-through "
                  + "device the Windows default, listens to it, and plays the result on your real output. Pick a pass-through device "
                  + "that makes no sound of its own: a virtual one (Steam Streaming Speakers, VB-CABLE) or an output with nothing plugged in.",
-        });
+        }, Dim));
         p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { Fixed("Pass-through", 90), sinkBox } });
         p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = { Fixed("Play on", 90), outputBox } });
         p.Children.Add(autostart);
@@ -194,6 +202,7 @@ public sealed class MainWindow : Window
     {
         foreach (var k in Enum.GetValues<OutputKind>()) kind.Items.Add(new ComboBoxItem { Content = k.Label(), Tag = k });
         foreach (var s in Enum.GetValues<SleepSound>()) sleepSound.Items.Add(new ComboBoxItem { Content = s.Label(), Tag = s.ToString() });
+        foreach (var (id, label) in Theme.Modes) themeBox.Items.Add(new ComboBoxItem { Content = label, Tag = id });
         foreach (int m in TimerMinutes)
             sleepTimer.Items.Add(new ComboBoxItem { Content = m == 0 ? "No timer" : m % 60 == 0 ? $"{m / 60} h" : $"{m} min", Tag = m });
     }
@@ -220,6 +229,12 @@ public sealed class MainWindow : Window
         correctionOn.Click += (_, _) => c.Change(_ => c.Device.CorrectionOn = correctionOn.IsChecked == true);
         sinkBox.SelectionChanged += (_, _) => { if (!updating && sinkBox.SelectedItem is ComboBoxItem i) c.ChooseSink((string)i.Tag); };
         outputBox.SelectionChanged += (_, _) => { if (!updating && outputBox.SelectedItem is ComboBoxItem i) c.ChooseOutput((string)i.Tag); };
+        themeBox.SelectionChanged += (_, _) =>
+        {
+            if (updating || themeBox.SelectedItem is not ComboBoxItem i) return;
+            c.Change(s => s.Theme = (string)i.Tag);
+            Theme.Set(c.S.Theme);
+        };
         autostart.Click += (_, _) => { Autostart.Set(autostart.IsChecked == true); autostartOn = Autostart.IsOn; };
     }
 
@@ -278,7 +293,8 @@ public sealed class MainWindow : Window
             var d = c.Device;
             enabled.IsChecked = s.Enabled;
             status.Text = c.Status;
-            status.Foreground = c.Status == "Active" ? Dim : Orange;
+            Tint(status, c.Status == "Active" ? Dim : Orange);
+            Select(themeBox, t => (string)t == s.Theme);
             outName.Text = c.OutputName;
             outInfo.Text = c.Optimization;
             Select(kind, t => (OutputKind)t == d.Kind);
@@ -379,7 +395,7 @@ public sealed class MainWindow : Window
         var del = new Button { Content = "Delete", Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0) };
         del.Click += (_, _) => c.DeleteCustom();
         editor.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { name, dup, del } });
-        editor.Children.Add(new TextBlock { Text = "Drag the points on the graph, or edit the bands:", FontSize = 11, Foreground = Dim, Margin = new Thickness(0, 6, 0, 4) });
+        editor.Children.Add(Tint(new TextBlock { Text = "Drag the points on the graph, or edit the bands:", FontSize = 11, Margin = new Thickness(0, 6, 0, 4) }, Dim));
 
         foreach (var band in custom.Bands) editor.Children.Add(BandRow(band));
 
@@ -420,7 +436,7 @@ public sealed class MainWindow : Window
         var gainText = Text("");
         gainText.Width = 38;
         gainText.TextAlignment = TextAlignment.Right;
-        var q = new TextBox { Width = 44, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Q" };
+        var q = new TextBox { Width = 50, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Q" };
         Commit(q, () => { if (Number(q.Text) is { } v) c.Change(_ => band.Q = Math.Clamp(v, 0.1f, 30)); });
         var remove = new Button { Content = "–", Width = 22, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0), ToolTip = "Remove band" };
         remove.Click += (_, _) => c.RemoveBand(band.Id);
@@ -508,28 +524,34 @@ public sealed class EqGraph : FrameworkElement
     readonly Controller c;
     Guid? dragId;
 
-    static readonly Brush Back = Theme.Mantle;
-    static readonly Brush SpectrumFill = MakeFill();
-    static readonly Brush PointOn = Theme.Peach, PointOff = Theme.Overlay;
-    static readonly Brush Label = Theme.Overlay;
-    static readonly Pen GridPen = Theme.Line(Theme.Surface1Color, 0.5, 0x90);
-    static readonly Pen SpectrumPen = Theme.Line(Theme.TealColor, 1.2, 0xC0);
-    static readonly Pen CurvePen = Theme.Line(Theme.PeachColor, 2);
+    Brush Back = null!, SpectrumFill = null!, PointOn = null!, PointOff = null!, Label = null!, PointText = null!;
+    Pen GridPen = null!, SpectrumPen = null!, CurvePen = null!;
     static readonly Typeface Face = new("Segoe UI");
 
-    /// Teal that thins out toward the bottom, so the loud part of the spectrum reads first.
-    static Brush MakeFill()
+    /// The graph is drawn by hand, so it takes its colors from the theme itself.
+    void LoadColors()
     {
-        var c = Theme.TealColor;
-        var b = new LinearGradientBrush(Color.FromArgb(0x70, c.R, c.G, c.B), Color.FromArgb(0x12, c.R, c.G, c.B), 90);
-        b.Freeze();
-        return b;
+        var p = Theme.P;
+        Back = Theme.Solid(p.Mantle);
+        PointOn = Theme.Solid(p.Peach);
+        PointOff = Label = Theme.Solid(p.Overlay);
+        PointText = Theme.Solid(p.Crust);
+        GridPen = Theme.Line(p.Surface1, 0.5, 0x90);
+        SpectrumPen = Theme.Line(p.Teal, 1.2, 0xC0);
+        CurvePen = Theme.Line(p.Peach, 2);
+        // Teal that thins out toward the bottom, so the loud part of the spectrum reads first.
+        var fill = new LinearGradientBrush(Color.FromArgb(0x70, p.Teal.R, p.Teal.G, p.Teal.B), Color.FromArgb(0x12, p.Teal.R, p.Teal.G, p.Teal.B), 90);
+        fill.Freeze();
+        SpectrumFill = fill;
+        InvalidateVisual();
     }
 
     public EqGraph(Controller controller)
     {
         c = controller;
         ClipToBounds = true;
+        LoadColors();
+        Theme.Changed += LoadColors;
     }
 
     static double X(double f, double w) => Math.Log(f / 20) / Math.Log(1000) * w;
@@ -606,7 +628,7 @@ public sealed class EqGraph : FrameworkElement
             var pt = Position(b, w, h);
             double r = dragId == b.Id ? 8 : 6;
             dc.DrawEllipse(b.On ? PointOn : PointOff, null, pt, r, r);
-            var t = new FormattedText((i + 1).ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 8, Theme.Crust, dip);
+            var t = new FormattedText((i + 1).ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 8, PointText, dip);
             dc.DrawText(t, new Point(pt.X - t.Width / 2, pt.Y - t.Height / 2));
         }
     }

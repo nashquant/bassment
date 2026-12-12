@@ -34,15 +34,14 @@ public static class Program
         if (!first) { show.Set(); return 0; } // already running: bring its window forward
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        Theme.Apply(app);
         var c = new Controller();
+        Theme.Apply(app, c.S.Theme);
         var window = new MainWindow(c);
 
         using var tray = new WF.NotifyIcon { Text = "Bassment", Visible = true };
         try { tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!); }
         catch { tray.Icon = System.Drawing.SystemIcons.Application; }
         var menu = new WF.ContextMenuStrip();
-        Theme.Apply(menu);
         tray.ContextMenuStrip = menu;
 
         void Quit()
@@ -55,6 +54,7 @@ public static class Program
 
         menu.Opening += (_, e) =>
         {
+            Theme.Apply(menu);
             menu.Items.Clear();
             WF.ToolStripMenuItem Item(string text, Action click, bool check = false)
             {
@@ -107,8 +107,10 @@ public static class Program
         int i = Array.IndexOf(args, "--snapshot");
         if (i + 1 >= args.Length) return 2;
         Controller.Passive = true;
-        Theme.Apply(new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown });
         var c = new Controller();
+        // --snapshot <file.png> [custom] [light|dark]
+        Theme.Apply(new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown },
+                    args.Contains("light") ? "light" : args.Contains("dark") ? "dark" : c.S.Theme);
         if (args.Contains("custom")) c.Customize();
         // Something to draw in the spectrum: the built-in lo-fi generator stands in for music.
         var demo = new NoiseGen(48000) { Sound = SleepSound.lofi, Target = 1 };
@@ -118,12 +120,13 @@ public static class Program
         var window = new MainWindow(c) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowInTaskbar = false, Height = 1500 };
         window.Show();
         foreach (var x in LogicalChildren(window).OfType<System.Windows.Controls.Expander>()) x.IsExpanded = true;
+        if (args.Contains("switch")) Theme.Set(Theme.P.Dark ? "light" : "dark"); // checks that a live change reaches everything
         window.UpdateLayout();
         window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         var root = (FrameworkElement)window.Content;
         var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         var back = new System.Windows.Media.DrawingVisual();
-        using (var dc = back.RenderOpen()) dc.DrawRectangle(Theme.Base, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        using (var dc = back.RenderOpen()) dc.DrawRectangle(Theme.Solid(Theme.P.Base), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
         bmp.Render(back);
         bmp.Render(root);
         var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();

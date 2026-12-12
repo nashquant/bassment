@@ -100,6 +100,7 @@ public sealed class Settings
     public int SleepMinutes { get; set; } = 60;             // 0 = no timer
 
     // Windows only.
+    public string Theme { get; set; } = "system";           // "system" (follow Windows), "dark" or "light"
     public string Sink { get; set; } = "";                  // pass-through device id; "" = pick automatically
     public string Output { get; set; } = "";                // last real output: recovers the default after a crash
 

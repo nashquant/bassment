@@ -3,25 +3,33 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Microsoft.Win32;
 using WF = System.Windows.Forms;
 
 namespace Bassment;
 
-/// The colors: Catppuccin Mocha (https://catppuccin.com, MIT). Theme.xaml holds the control styles and
-/// refers to these by name.
+/// One set of colors. The names are Catppuccin's (https://catppuccin.com, MIT).
+public sealed record Palette(bool Dark, Color Base, Color Mantle, Color Crust, Color Surface0, Color Surface1, Color Surface2,
+                             Color Overlay, Color Subtext, Color Text, Color Peach, Color Teal);
+
+/// The current colors. Theme.xaml holds the control styles and refers to these by name through
+/// DynamicResource, so swapping the brushes in the application's resources restyles everything live.
 public static class Theme
 {
-    public static readonly Color BaseColor = Rgb(0x1E1E2E), MantleColor = Rgb(0x181825), CrustColor = Rgb(0x11111B);
-    public static readonly Color Surface0Color = Rgb(0x313244), Surface1Color = Rgb(0x45475A), Surface2Color = Rgb(0x585B70);
-    public static readonly Color OverlayColor = Rgb(0x7F849C), SubtextColor = Rgb(0xA6ADC8), TextColor = Rgb(0xCDD6F4);
-    public static readonly Color PeachColor = Rgb(0xFAB387), TealColor = Rgb(0x94E2D5), SapphireColor = Rgb(0x74C7EC);
-
-    public static readonly Brush Base = Solid(BaseColor), Mantle = Solid(MantleColor), Crust = Solid(CrustColor);
-    public static readonly Brush Surface0 = Solid(Surface0Color), Surface1 = Solid(Surface1Color), Surface2 = Solid(Surface2Color);
-    public static readonly Brush Overlay = Solid(OverlayColor), Subtext = Solid(SubtextColor), Text = Solid(TextColor);
-    public static readonly Brush Peach = Solid(PeachColor), Teal = Solid(TealColor);
-
     static Color Rgb(int v) => Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v);
+
+    public static readonly Palette Mocha = new(true, Rgb(0x1E1E2E), Rgb(0x181825), Rgb(0x11111B), Rgb(0x313244), Rgb(0x45475A),
+        Rgb(0x585B70), Rgb(0x7F849C), Rgb(0xA6ADC8), Rgb(0xCDD6F4), Rgb(0xFAB387), Rgb(0x94E2D5));
+    public static readonly Palette Latte = new(false, Rgb(0xEFF1F5), Rgb(0xE6E9EF), Rgb(0xDCE0E8), Rgb(0xCCD0DA), Rgb(0xBCC0CC),
+        Rgb(0xACB0BE), Rgb(0x8C8FA1), Rgb(0x6C6F85), Rgb(0x4C4F69), Rgb(0xFE640B), Rgb(0x179299));
+
+    public static readonly (string id, string label)[] Modes = { ("system", "Same as Windows"), ("dark", "Dark"), ("light", "Light") };
+
+    public static Palette P { get; private set; } = Mocha;
+    /// Raised after the colors change, for the few things drawn by hand (graph, title bar).
+    public static event Action? Changed;
+    static string mode = "system";
+    static Application? app;
 
     public static Brush Solid(Color c, byte alpha = 255)
     {
@@ -37,46 +45,81 @@ public static class Theme
         return p;
     }
 
-    public static void Apply(Application app)
+    /// Windows' own "app mode" setting (Settings → Personalization → Colors).
+    public static bool WindowsIsDark
     {
+        get
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                return k?.GetValue("AppsUseLightTheme") is int v && v == 0;
+            }
+            catch { return false; }
+        }
+    }
+
+    public static void Apply(Application application, string initial)
+    {
+        app = application;
+        mode = initial;
+        Load();
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Bassment;component/Theme.xaml", UriKind.Relative) });
+        // Fires when the user changes Windows' theme; only matters while we follow it.
+        SystemEvents.UserPreferenceChanged += (_, _) => app.Dispatcher.InvokeAsync(() => { if (mode == "system") Set(mode); });
+    }
+
+    /// "system", "dark" or "light".
+    public static void Set(string newMode)
+    {
+        mode = newMode;
+        var before = P;
+        Load();
+        if (P != before) Changed?.Invoke();
+    }
+
+    static void Load()
+    {
+        P = mode == "dark" || (mode != "light" && WindowsIsDark) ? Mocha : Latte;
+        if (app == null) return;
         var r = app.Resources;
-        r["Base"] = Base; r["Mantle"] = Mantle; r["Crust"] = Crust;
-        r["Surface0"] = Surface0; r["Surface1"] = Surface1; r["Surface2"] = Surface2;
-        r["Overlay"] = Overlay; r["Subtext"] = Subtext; r["Text"] = Text;
-        r["Peach"] = Peach; r["Teal"] = Teal;
-        r.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Bassment;component/Theme.xaml", UriKind.Relative) });
+        r["Base"] = Solid(P.Base); r["Mantle"] = Solid(P.Mantle); r["Crust"] = Solid(P.Crust);
+        r["Surface0"] = Solid(P.Surface0); r["Surface1"] = Solid(P.Surface1); r["Surface2"] = Solid(P.Surface2);
+        r["Overlay"] = Solid(P.Overlay); r["Subtext"] = Solid(P.Subtext); r["Text"] = Solid(P.Text);
+        r["Peach"] = Solid(P.Peach); r["Teal"] = Solid(P.Teal);
     }
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-    /// Title bar in the window's own color (Windows 11), or at least dark (Windows 10).
-    public static void DarkTitleBar(Window w)
+    /// Title bar in the window's own color (Windows 11), or at least the right light/dark (Windows 10).
+    public static void TitleBar(Window w)
     {
         try
         {
             var hwnd = new WindowInteropHelper(w).Handle;
-            int on = 1, color = BaseColor.R | BaseColor.G << 8 | BaseColor.B << 16;
-            DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));    // DWMWA_USE_IMMERSIVE_DARK_MODE
+            if (hwnd == IntPtr.Zero) return;
+            int dark = P.Dark ? 1 : 0, color = P.Base.R | P.Base.G << 8 | P.Base.B << 16;
+            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));  // DWMWA_USE_IMMERSIVE_DARK_MODE
             DwmSetWindowAttribute(hwnd, 35, ref color, sizeof(int)); // DWMWA_CAPTION_COLOR
         }
         catch { /* older Windows: the title bar stays as it is */ }
     }
 
-    // MARK: Tray menu (Windows Forms)
+    // MARK: Tray menu (Windows Forms). Colors are read when the menu is drawn, so it follows the theme.
 
     static System.Drawing.Color D(Color c) => System.Drawing.Color.FromArgb(c.R, c.G, c.B);
 
     sealed class MenuColors : WF.ProfessionalColorTable
     {
-        public override System.Drawing.Color ToolStripDropDownBackground => D(MantleColor);
-        public override System.Drawing.Color ImageMarginGradientBegin => D(MantleColor);
-        public override System.Drawing.Color ImageMarginGradientMiddle => D(MantleColor);
-        public override System.Drawing.Color ImageMarginGradientEnd => D(MantleColor);
-        public override System.Drawing.Color MenuBorder => D(Surface1Color);
-        public override System.Drawing.Color MenuItemBorder => D(Surface1Color);
-        public override System.Drawing.Color MenuItemSelected => D(Surface1Color);
-        public override System.Drawing.Color SeparatorDark => D(Surface1Color);
-        public override System.Drawing.Color SeparatorLight => D(MantleColor);
+        public override System.Drawing.Color ToolStripDropDownBackground => D(P.Mantle);
+        public override System.Drawing.Color ImageMarginGradientBegin => D(P.Mantle);
+        public override System.Drawing.Color ImageMarginGradientMiddle => D(P.Mantle);
+        public override System.Drawing.Color ImageMarginGradientEnd => D(P.Mantle);
+        public override System.Drawing.Color MenuBorder => D(P.Surface1);
+        public override System.Drawing.Color MenuItemBorder => D(P.Surface1);
+        public override System.Drawing.Color MenuItemSelected => D(P.Surface1);
+        public override System.Drawing.Color SeparatorDark => D(P.Surface1);
+        public override System.Drawing.Color SeparatorLight => D(P.Mantle);
     }
 
     sealed class MenuRenderer : WF.ToolStripProfessionalRenderer
@@ -85,7 +128,7 @@ public static class Theme
 
         protected override void OnRenderItemText(WF.ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = D(e.Item.Enabled ? TextColor : OverlayColor);
+            e.TextColor = D(e.Item.Enabled ? P.Text : P.Overlay);
             base.OnRenderItemText(e);
         }
 
@@ -94,7 +137,7 @@ public static class Theme
             // The stock check mark is black on a light square: draw our own.
             var r = e.ImageRectangle;
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var pen = new System.Drawing.Pen(D(PeachColor), 2);
+            using var pen = new System.Drawing.Pen(D(P.Peach), 2);
             e.Graphics.DrawLines(pen, new[]
             {
                 new System.Drawing.PointF(r.Left + r.Width * 0.22f, r.Top + r.Height * 0.52f),
@@ -104,10 +147,12 @@ public static class Theme
         }
     }
 
+    /// Call each time the menu opens.
     public static void Apply(WF.ContextMenuStrip menu)
     {
-        menu.Renderer = new MenuRenderer();
-        menu.BackColor = D(MantleColor);
-        menu.ForeColor = D(TextColor);
+        menu.Renderer ??= new MenuRenderer();
+        if (menu.Renderer is not MenuRenderer) menu.Renderer = new MenuRenderer();
+        menu.BackColor = D(P.Mantle);
+        menu.ForeColor = D(P.Text);
     }
 }

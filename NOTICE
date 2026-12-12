@@ -10,4 +10,4 @@ The headphone correction for Powerbeats Pro 2 comes from AutoEq
 
 The Windows app uses NAudio (https://github.com/naudio/NAudio), MIT License, fetched from NuGet at build time.
 
-The Windows app's colors are the Catppuccin Mocha palette (https://catppuccin.com), MIT License.
+The Windows app's colors are the Catppuccin Mocha and Latte palettes (https://catppuccin.com), MIT License.

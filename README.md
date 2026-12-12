@@ -32,7 +32,8 @@ Settings: `~/Library/Application Support/Bassment/settings.json`.
 
 A separate app in `windows/` (C#, WPF, WASAPI through NAudio) with the same presets, sliders, AutoEQ correction,
 custom parametric presets, rooms, limiter, auto mode, per-app volume, sleep sounds and `settings.json` format.
-It lives in the tray; closing the window keeps it running.
+It lives in the tray; closing the window keeps it running. The theme follows Windows' light/dark setting, or
+can be fixed to dark or light under "Windows setup" (colors: Catppuccin Mocha and Latte).
 
 ```
 apps ─► pass-through device (Windows default while Bassment is on) ─► WASAPI loopback capture
