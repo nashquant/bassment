@@ -87,6 +87,23 @@ public static class Devices
         return OutputKind.speakers;
     }
 
+    /// A format the device takes in exclusive mode (where nothing converts for us), at its usual rate
+    /// and channel count: 24-bit if it can, else 16-bit, else float. Null if it takes none of them.
+    public static WaveFormat? ExclusiveFormat(MMDevice d, int rate, int channels)
+    {
+        using var client = d.AudioClient;
+        var candidates = new WaveFormat[]
+        {
+            new WaveFormatExtensible(rate, 24, channels), new WaveFormatExtensible(rate, 16, channels),
+            new WaveFormat(rate, 16, channels), new WaveFormatExtensible(rate, 32, channels),
+        };
+        foreach (var f in candidates)
+        {
+            try { if (client.IsFormatSupported(AudioClientShareMode.Exclusive, f)) return f; } catch { }
+        }
+        return null;
+    }
+
     public static bool HasHardwareVolume(AudioEndpointVolume v)
     {
         try { return (v.HardwareSupport & EEndpointHardwareSupport.Volume) != 0; } catch { return false; }
@@ -145,13 +162,28 @@ public sealed class Pipeline : IWaveProvider, IDisposable
     float[] stereo = new float[8192];
     bool disposed;
 
-    public WaveFormat WaveFormat { get; }
+    public WaveFormat WaveFormat { get; private set; }
 
-    public Pipeline(MMDevice sink, MMDevice device, Preset preset, Analyzer analyzer, double bufferMs = Bridge.DefaultMs, int outputMs = 10)
+    /// True when the output is ours alone ("Low delay"): we feed the device directly, without the Windows
+    /// mixer and its buffer. Nothing else can play to that device meanwhile.
+    public bool Exclusive { get; }
+    /// With the device to ourselves there is no second stream for the sleep sounds: they are mixed in here.
+    public volatile Ambience? Extra;
+    /// Exclusive mode also skips Windows' own volume control, unless the device has a hardware one.
+    public volatile float OutputGain = 1;
+    float outputGain = 1;
+    int bits; // of one output sample: 32 (float), 24 or 16
+
+    public const int ExclusiveMs = 5; // the device's own buffer in exclusive mode
+
+    public Pipeline(MMDevice sink, MMDevice device, Preset preset, Analyzer analyzer, double bufferMs = Bridge.DefaultMs, int outputMs = 10, bool exclusive = false)
     {
         this.analyzer = analyzer;
-        using (var client = device.AudioClient) WaveFormat = client.MixFormat;
-        (int outRate, outChannels) = Devices.FloatFormat(WaveFormat, Devices.Name(device));
+        WaveFormat mix;
+        using (var client = device.AudioClient) mix = client.MixFormat;
+        WaveFormat = mix;
+        bits = 32;
+        (int outRate, outChannels) = Devices.FloatFormat(mix, Devices.Name(device));
         SampleRate = outRate;
         reverb = new Reverb(outRate);
         limiter = new Limiter(outRate);
@@ -168,9 +200,29 @@ public sealed class Pipeline : IWaveProvider, IDisposable
 
         try
         {
-            output = new WasapiOut(device, AudioClientShareMode.Shared, true, outputMs);
-            output.PlaybackStopped += (_, e) => { if (e.Exception != null && !disposed) Failed?.Invoke(e.Exception); };
-            output.Init(this);
+            WasapiOut Start(WaveFormat format, AudioClientShareMode mode, int ms)
+            {
+                WaveFormat = format;
+                bits = format.BitsPerSample;
+                var o = new WasapiOut(device, mode, true, ms);
+                try { o.Init(this); }
+                catch { o.Dispose(); throw; }
+                o.PlaybackStopped += (_, e) => { if (e.Exception != null && !disposed) Failed?.Invoke(e.Exception); };
+                return o;
+            }
+            if (exclusive)
+            {
+                // The device may refuse (the setting is off in its Windows properties, or no format fits):
+                // then it plays the normal, shared way.
+                try
+                {
+                    var format = Devices.ExclusiveFormat(device, outRate, outChannels) ?? throw new InvalidOperationException("no exclusive format");
+                    output = Start(format, AudioClientShareMode.Exclusive, ExclusiveMs);
+                    Exclusive = true;
+                }
+                catch (Exception e) { Log.Write($"low delay refused by {Devices.Name(device)}: {e.Message}"); }
+            }
+            output ??= Start(mix, AudioClientShareMode.Shared, outputMs);
             try { capture.StartRecording(); }
             catch // some drivers refuse event-driven loopback: fall back to polling
             {
@@ -248,9 +300,9 @@ public sealed class Pipeline : IWaveProvider, IDisposable
     /// Render thread, called by WasapiOut. Never returns less than asked: a short read would stop playback.
     public int Read(byte[] buffer, int offset, int count)
     {
-        var dst = MemoryMarshal.Cast<byte, float>(buffer.AsSpan(offset, count));
-        int ch = outChannels, total = dst.Length / ch, done = 0;
-        dst.Clear(); // every channel beyond the first two stays silent
+        var bytes = buffer.AsSpan(offset, count);
+        int ch = outChannels, size = bits / 8, total = count / (size * ch), done = 0;
+        bytes.Clear(); // every channel beyond the first two stays silent
         while (done < total)
         {
             int n = Math.Min(total - done, MaxFrames);
@@ -269,16 +321,65 @@ public sealed class Pipeline : IWaveProvider, IDisposable
             analyzer.Write(l, r, n); // the analyzer sees the music before EQ: auto mode judges the source
             eq.Process(l, r, n);
             reverb.Process(l, r, n);
+            Extra?.Mix(l, r, n);
             limiter.Process(l, r, n);
-            for (int i = 0; i < n; i++)
+            float volume = OutputGain;
+            if (volume != 1 || outputGain != 1)
             {
-                int k = (done + i) * ch;
-                if (ch >= 2) { dst[k] = l[i]; dst[k + 1] = r[i]; }
-                else dst[k] = (l[i] + r[i]) * 0.5f;
+                for (int i = 0; i < n; i++)
+                {
+                    outputGain += (volume - outputGain) * 0.005f;
+                    l[i] *= outputGain;
+                    r[i] *= outputGain;
+                }
+                if (Math.Abs(outputGain - volume) < 1e-4f) outputGain = volume;
+            }
+            if (ch < 2)
+                for (int i = 0; i < n; i++) l[i] = (l[i] + r[i]) * 0.5f;
+            var block = bytes.Slice(done * ch * size, n * ch * size);
+            if (bits == 32)
+            {
+                var dst = MemoryMarshal.Cast<byte, float>(block);
+                for (int i = 0; i < n; i++)
+                {
+                    dst[i * ch] = l[i];
+                    if (ch >= 2) dst[i * ch + 1] = r[i];
+                }
+            }
+            else if (bits == 16)
+            {
+                var dst = MemoryMarshal.Cast<byte, short>(block);
+                for (int i = 0; i < n; i++)
+                {
+                    dst[i * ch] = To16(l[i]);
+                    if (ch >= 2) dst[i * ch + 1] = To16(r[i]);
+                }
+            }
+            else // 24-bit, three bytes a sample
+            {
+                for (int i = 0; i < n; i++)
+                    for (int c = 0; c < Math.Min(ch, 2); c++)
+                    {
+                        int v = (int)MathF.Round(Math.Clamp(c == 0 ? l[i] : r[i], -1, 1) * 8388607);
+                        int k = (i * ch + c) * 3;
+                        block[k] = (byte)v;
+                        block[k + 1] = (byte)(v >> 8);
+                        block[k + 2] = (byte)(v >> 16);
+                    }
             }
             done += n;
         }
         return count;
+    }
+
+    uint ditherSeed = 0x2F6E2B1;
+
+    /// 16 bits with triangular dither: rounding alone would turn quiet passages into a faint buzz.
+    short To16(float v)
+    {
+        ditherSeed ^= ditherSeed << 13; ditherSeed ^= ditherSeed >> 17; ditherSeed ^= ditherSeed << 5;
+        float noise = ((ditherSeed & 0xFFFF) - (float)(ditherSeed >> 16)) / 65536f; // -1...1, triangular
+        return (short)Math.Clamp(MathF.Round(v * 32767 + noise), -32768, 32767);
     }
 
     public void Dispose()
@@ -294,15 +395,21 @@ public sealed class Pipeline : IWaveProvider, IDisposable
 
 /// Plays a NoiseGen straight to the real output with its own stream. It never passes through the
 /// pass-through device, so these sounds skip the EQ and play even with the EQ off.
+/// When the pipeline has the output to itself ("Low delay") no second stream can play there: the
+/// pipeline then mixes these sounds in after its EQ instead.
 public sealed class Ambience : IWaveProvider, IDisposable
 {
-    readonly WasapiOut output;
+    readonly WasapiOut? output;
+    readonly Pipeline? host;
     readonly NoiseGen gen;
     readonly Reverb reverb;
     readonly int channels;
-    readonly float[] l = new float[8192], r = new float[8192];
+    readonly float[] l = new float[1 << 15], r = new float[1 << 15];
 
     public WaveFormat WaveFormat { get; }
+
+    /// Mixed into the pipeline rather than playing on its own stream.
+    public bool Hosted => host != null;
 
     public SleepSound Sound
     {
@@ -316,16 +423,35 @@ public sealed class Ambience : IWaveProvider, IDisposable
         set => gen.Target = value;
     }
 
-    public Ambience(MMDevice device, SleepSound sound, float gain)
+    public Ambience(MMDevice device, Pipeline? pipeline, SleepSound sound, float gain)
     {
         using (var client = device.AudioClient) WaveFormat = client.MixFormat;
         (int rate, channels) = Devices.FloatFormat(WaveFormat, Devices.Name(device));
         gen = new NoiseGen(rate) { Sound = sound, Target = gain };
         reverb = new Reverb(rate);
         SetReverb(sound);
+        if (pipeline is { Exclusive: true })
+        {
+            host = pipeline;
+            host.Extra = this;
+            return;
+        }
         output = new WasapiOut(device, AudioClientShareMode.Shared, true, 50);
         output.Init(this);
         output.Play();
+    }
+
+    /// The pipeline's render thread: adds n frames of the sound to what is about to play.
+    public void Mix(float[] outL, float[] outR, int n)
+    {
+        n = Math.Min(n, l.Length);
+        gen.Render(l, r, n);
+        reverb.Process(l, r, n);
+        for (int i = 0; i < n; i++)
+        {
+            outL[i] += l[i];
+            outR[i] += r[i];
+        }
     }
 
     /// Cathedral for the ambient music, a small room for lo-fi; none for the noises (already diffuse).
@@ -359,7 +485,8 @@ public sealed class Ambience : IWaveProvider, IDisposable
 
     public void Dispose()
     {
-        try { output.Stop(); } catch { }
-        try { output.Dispose(); } catch { }
+        if (host != null && host.Extra == this) host.Extra = null;
+        try { output?.Stop(); } catch { }
+        try { output?.Dispose(); } catch { }
     }
 }
