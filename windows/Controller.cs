@@ -396,7 +396,7 @@ public sealed class Controller : IMMNotificationClient
         if (Sleeping && output != null && (ambience == null || ambience.Hosted || LowDelayActive))
         {
             ambience?.Dispose();
-            try { ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel * sleepFade); }
+            try { ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel * sleepFade, Analyzer); }
             catch { ambience = null; StopSleep(false); }
         }
         RefreshApps();
@@ -446,7 +446,7 @@ public sealed class Controller : IMMNotificationClient
         {
             RestoreVolume();
             ambience?.Dispose();
-            try { ambience = new Ambience(dev, pipeline, SleepSoundValue, S.SleepLevel * sleepFade); }
+            try { ambience = new Ambience(dev, pipeline, SleepSoundValue, S.SleepLevel * sleepFade, Analyzer); }
             catch { ambience = null; StopSleep(false); }
         }
     }
@@ -543,7 +543,7 @@ public sealed class Controller : IMMNotificationClient
         try
         {
             if (output == null) throw new InvalidOperationException("no output device");
-            ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel);
+            ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel, Analyzer);
             Sleeping = true;
             RestartSleepTimer();
         }
