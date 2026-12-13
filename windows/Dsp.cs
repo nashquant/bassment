@@ -473,6 +473,25 @@ public sealed class Analyzer
 
     public void Clear() => Array.Clear(ring);
 
+    // What Bassment plays itself (the sleep sounds) never passes the capture, so it has a ring of its own.
+    // The graph adds it in; auto mode does not, since it judges the music alone.
+    readonly float[] own = new float[DisplaySize * 2];
+    volatile int ownHead;
+    long ownAt; // time of the last write: once the sound stops, the ring is stale
+
+    /// Audio thread of the sleep sounds.
+    public void WriteOwn(float[] l, float[] r, int frames)
+    {
+        int h = ownHead, mask = own.Length - 1;
+        for (int i = 0; i < frames; i++)
+        {
+            own[h] = (l[i] + r[i]) * 0.5f;
+            h = (h + 1) & mask;
+        }
+        ownHead = h;
+        Volatile.Write(ref ownAt, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
     public float Peak()
     {
         float m = 0;
@@ -482,13 +501,14 @@ public sealed class Analyzer
 
     /// Squared FFT magnitudes (n/2 bins) of the latest n samples, Hann-windowed.
     /// Scaled like vDSP's real FFT (2× the DFT), so thresholds match the Mac app.
-    float[] Magnitudes(int n)
+    float[] Magnitudes(int n) => Magnitudes(n, ring, head);
+
+    static float[] Magnitudes(int n, float[] ring, int h)
     {
-        int h = head;
         var re = new double[n];
         var im = new double[n];
         for (int i = 0; i < n; i++)
-            re[i] = ring[(h - n + i + Size) & (Size - 1)] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / n));
+            re[i] = ring[(h - n + i + ring.Length) & (ring.Length - 1)] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / n));
         Fft(re, im);
         var mags = new float[n / 2];
         for (int i = 0; i < n / 2; i++) mags[i] = (float)(4 * (re[i] * re[i] + im[i] * im[i]));
@@ -553,6 +573,12 @@ public sealed class Analyzer
     {
         const int n = DisplaySize;
         var mags = Magnitudes(n);
+        long ownWritten = Volatile.Read(ref ownAt);
+        if (ownWritten != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - ownWritten < System.Diagnostics.Stopwatch.Frequency / 4)
+        {
+            var more = Magnitudes(n, own, ownHead); // powers add: the two sounds are unrelated
+            for (int i = 0; i < mags.Length; i++) mags[i] += more[i];
+        }
         float reference = 20 * MathF.Log10(n / 2f);
         double half = Math.Pow(2, 1.0 / 12);
         var result = new float[points];

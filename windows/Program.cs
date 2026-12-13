@@ -314,6 +314,18 @@ public static class SelfTest
         Expect(an.Balance(48000) is { } bal && Math.Abs(bal.low - 20) < 1 && bal.high < -40, "analyzer: 60 Hz 20 dB over 1 kHz reads +20 dB low");
         an.Clear();
         Expect(an.Balance(48000) == null, "analyzer: silence is not judged");
+        // The graph smooths over time, so read it the way the window does: many times a second.
+        float Watch(int ms)
+        {
+            float top = -120;
+            for (int t = 0; t < ms; t += 20) { top = an.Spectrum(200, 48000).Max(); Thread.Sleep(20); }
+            return top;
+        }
+        float before = Watch(2500);
+        an.WriteOwn(full, full, full.Length);
+        float shown = Watch(160);
+        Expect(before < -50 && Math.Abs(shown) < 1.5 && an.Balance(48000) == null, "analyzer: Bassment's own sounds show in the graph but are not judged");
+        Expect(Watch(2500) < -50, "analyzer: a sound that stopped fades from the graph");
 
         Expect(NoiseGen.BreathPeriod(0) == 10 && Math.Abs(NoiseGen.BreathPeriod(600) - 11.65f) < 0.01f
                && NoiseGen.BreathPeriod(3600) == 13.3f, "breathing: 6/min, slowing to 4.5/min over 20 min");

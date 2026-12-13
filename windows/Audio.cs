@@ -423,8 +423,11 @@ public sealed class Ambience : IWaveProvider, IDisposable
         set => gen.Target = value;
     }
 
-    public Ambience(MMDevice device, Pipeline? pipeline, SleepSound sound, float gain)
+    readonly Analyzer? analyzer; // the graph shows these sounds too
+
+    public Ambience(MMDevice device, Pipeline? pipeline, SleepSound sound, float gain, Analyzer? analyzer = null)
     {
+        this.analyzer = analyzer;
         using (var client = device.AudioClient) WaveFormat = client.MixFormat;
         (int rate, channels) = Devices.FloatFormat(WaveFormat, Devices.Name(device));
         gen = new NoiseGen(rate) { Sound = sound, Target = gain };
@@ -447,6 +450,7 @@ public sealed class Ambience : IWaveProvider, IDisposable
         n = Math.Min(n, l.Length);
         gen.Render(l, r, n);
         reverb.Process(l, r, n);
+        analyzer?.WriteOwn(l, r, n);
         for (int i = 0; i < n; i++)
         {
             outL[i] += l[i];
@@ -472,6 +476,7 @@ public sealed class Ambience : IWaveProvider, IDisposable
             int n = Math.Min(total - done, l.Length);
             gen.Render(l, r, n);
             reverb.Process(l, r, n);
+            analyzer?.WriteOwn(l, r, n);
             for (int i = 0; i < n; i++)
             {
                 int k = (done + i) * channels;

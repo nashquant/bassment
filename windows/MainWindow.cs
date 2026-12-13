@@ -582,7 +582,7 @@ public sealed class EqGraph : FrameworkElement
                         new Point(X(f, w) + 3, h - 14));
 
         // Spectrum: -90…0 dBFS over the full height.
-        if (c.Pipeline != null || Controller.Passive)
+        if (c.Pipeline != null || c.Sleeping || Controller.Passive)
         {
             int pts = Math.Max(16, (int)(w / 3));
             var spec = c.Analyzer.Spectrum(pts, c.SampleRate);
