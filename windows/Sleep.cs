@@ -319,6 +319,25 @@ public sealed class LoFi
         public int Wait;
     }
 
+    /// The bass voice. A note swells in over a few milliseconds: starting at full level in the middle of
+    /// the wave made a click on every note.
+    internal struct BassVoice
+    {
+        public float Env, Gain, Phase, Inc;
+
+        public void Hit(float level, float inc) { Env = level; Inc = inc; }
+
+        public float Next(float decay, float attack)
+        {
+            if (!(Env > 1e-4f)) return 0;
+            Phase += Inc; if (Phase >= 1) Phase -= 1;
+            Gain = Env > Gain ? Gain + (Env - Gain) * attack : Env;
+            float b = MathF.Sin(2 * MathF.PI * Phase);
+            Env *= decay;
+            return (b + 0.15f * b * b * b) * Gain; // a little odd harmonic so it shows on small speakers
+        }
+    }
+
     const float Bpm = 78;
     const float Swing = 0.6f; // the first 16th takes 60% of each 8th note
     /// Four 1-bar chords per progression: (bass MIDI note, chord voicing).
@@ -346,11 +365,11 @@ public sealed class LoFi
     float kickEnv, kickPhase, kickFreq = 50;
     float snareEnv, snarePhase, snHP, snLP, toneEnv;
     float hatEnv, hatHP1, hatHP2;
-    float bassEnv, bassPhase, bassInc;
+    BassVoice bass;
     float crackle, hiss, wow;
     float lpL0, lpL1, lpR0, lpR1;
     readonly float dKick, dPitch, dSnare, dTone, dHat, dBass, dClick;
-    readonly float aSnHP, aSnLP, aHat, aMaster, aHiss;
+    readonly float aSnHP, aSnLP, aHat, aMaster, aHiss, aBass;
 
     public LoFi(float sampleRate)
     {
@@ -363,6 +382,7 @@ public sealed class LoFi
         dKick = Decay(0.16f); dPitch = Decay(0.035f); dSnare = Decay(0.11f); dTone = Decay(0.04f);
         dHat = Decay(0.03f); dBass = Decay(0.55f); dClick = Decay(0.0008f);
         aSnHP = Pole(900); aSnLP = Pole(5000); aHat = Pole(6000); aMaster = Pole(6500); aHiss = Pole(3000);
+        aBass = 1 - MathF.Exp(-1 / (0.004f * sampleRate));
     }
 
     float Random() // 0...1
@@ -423,9 +443,10 @@ public sealed class LoFi
         {
             snareEnv = s == 15 ? 0.08f : 0.3f * (0.9f + 0.2f * Random());
             toneEnv = snareEnv;
+            snarePhase = 0; // the tone starts from zero, not mid-wave
         }
         if (hats[s] > 0) hatEnv = hats[s] * 0.12f;
-        if (s == 0 || s == bassSecond) { bassEnv = s == 0 ? 0.32f : 0.24f; bassInc = Hz(root) / fs; }
+        if (s == 0 || s == bassSecond) bass.Hit(s == 0 ? 0.32f : 0.24f, Hz(root) / fs);
     }
 
     public (float, float) Next()
@@ -479,13 +500,7 @@ public sealed class LoFi
             hat = (h1 - hatHP2) * hatEnv;
             hatEnv *= dHat;
         }
-        if (bassEnv > 1e-4f)
-        {
-            bassPhase += bassInc; if (bassPhase >= 1) bassPhase -= 1;
-            float b = MathF.Sin(2 * MathF.PI * bassPhase);
-            drums += (b + 0.15f * b * b * b) * bassEnv; // a little odd harmonic so it shows on small speakers
-            bassEnv *= dBass;
-        }
+        drums += bass.Next(dBass, aBass);
         if (Random() < 5 / fs) crackle = 0.05f + 0.15f * Random(); // vinyl
         crackle *= dClick;
         hiss += aHiss * (w - hiss);
