@@ -51,6 +51,7 @@ public sealed class MainWindow : Window
     readonly StackPanel editor = new(), apps = new();
     readonly ComboBox sinkBox = new() { Width = 330 }, outputBox = new() { Width = 330 }, themeBox = new() { Width = 170 };
     readonly CheckBox autostart = new() { Content = "Start with Windows (in the tray)", Margin = new Thickness(0, 8, 0, 0) };
+    readonly CheckBox soundsEq = new() { Content = "Apply the equalizer to these sounds", Margin = new Thickness(0, 8, 0, 0) };
     readonly CheckBox lowDelay = new() { Content = "Low delay", Margin = new Thickness(0, 8, 0, 0) };
     readonly TextBlock lowDelayNote = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(24, 2, 0, 0) };
     readonly Expander setup;
@@ -94,6 +95,7 @@ public sealed class MainWindow : Window
         sleepPlaying.Children.Add(sleepLevel);
         root.Children.Add(sleepPlaying);
         root.Children.Add(sleepText);
+        root.Children.Add(soundsEq);
 
         root.Children.Add(Tint(new TextBlock
         {
@@ -239,6 +241,7 @@ public sealed class MainWindow : Window
             c.Change(s => s.Theme = (string)i.Tag);
             Theme.Set(c.S.Theme);
         };
+        soundsEq.Click += (_, _) => c.SetSoundsThroughEq(soundsEq.IsChecked == true);
         lowDelay.Click += (_, _) => c.SetLowDelay(lowDelay.IsChecked == true);
         autostart.Click += (_, _) => { Autostart.Set(autostart.IsChecked == true); autostartOn = Autostart.IsOn; };
     }
@@ -334,6 +337,7 @@ public sealed class MainWindow : Window
             FillDevices(outputBox, c.OutputChoices(), c.OutputId);
             autostart.IsChecked = autostartOn;
             lowDelay.IsChecked = s.LowDelay;
+            soundsEq.IsChecked = s.SoundsThroughEq;
             lowDelayNote.Text = s.LowDelay && c.Pipeline != null && !c.LowDelayActive
                 ? $"{c.OutputName} did not allow it, so it plays the normal way. Check \"Allow applications to take exclusive control of this device\" in its Windows sound properties."
                 : "Sound arrives sooner: Bassment takes the output for itself and skips the Windows mixer. Apps set to play to that device by name (instead of the Windows default) go silent while the EQ is on.";

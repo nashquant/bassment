@@ -47,6 +47,11 @@ static class Core
     [DllImport(Lib)] public static extern void bm_sound_render(IntPtr sound, [Out] float[] left, [Out] float[] right, int frames);
     [DllImport(Lib)] public static extern float bm_breath_period(float seconds);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Bass { public float Env, Gain, Phase, Inc; }
+    [DllImport(Lib)] public static extern void bm_bass_hit(ref Bass voice, float level, float inc);
+    [DllImport(Lib)] public static extern float bm_bass_next(ref Bass voice, float decay, float attack);
+
     public static BmBand[] Pack(System.Collections.Generic.IReadOnlyList<Band> bands)
     {
         var packed = new BmBand[bands.Count];

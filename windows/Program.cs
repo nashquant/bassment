@@ -333,6 +333,31 @@ public static class SelfTest
         Expect(before < -50 && Math.Abs(shown) < 1.5 && an.Balance(48000) == null, "analyzer: Bassment's own sounds show in the graph but are not judged");
         Expect(Watch(2500) < -50, "analyzer: a sound that stopped fades from the graph");
 
+        {
+            // Bass notes of the lo-fi sound, struck at every point of the wave: the level may never jump.
+            float decay = MathF.Exp(-1 / (0.55f * 48000));
+            (float jump, float loudest) Strike(float swell)
+            {
+                var voice = new Core.Bass();
+                float last = 0, jump = 0, loudest = 0;
+                for (int note = 0; note < 400; note++)
+                {
+                    Core.bm_bass_hit(ref voice, note % 2 == 0 ? 0.32f : 0.24f, (65 + note % 46) / 48000f);
+                    for (int i = 0, len = 9000 + note * 37; i < len; i++)
+                    {
+                        float x = Core.bm_bass_next(ref voice, decay, swell);
+                        jump = Math.Max(jump, Math.Abs(x - last));
+                        loudest = Math.Max(loudest, Math.Abs(x));
+                        last = x;
+                    }
+                }
+                return (jump, loudest);
+            }
+            var (jump, loudest) = Strike(1 - MathF.Exp(-1 / (0.004f * 48000)));
+            var (abrupt, _) = Strike(1); // no swell, as it used to be: this is the click
+            Expect(jump < 0.01f && loudest > 0.25f && abrupt > 0.1f,
+                   $"lo-fi: bass notes start without a click (largest step {jump:0.0000}; without the swell {abrupt:0.00})");
+        }
         Expect(NoiseGen.BreathPeriod(0) == 10 && Math.Abs(NoiseGen.BreathPeriod(600) - 11.65f) < 0.01f
                && NoiseGen.BreathPeriod(3600) == 13.3f, "breathing: 6/min, slowing to 4.5/min over 20 min");
         foreach (var sound in Enum.GetValues<SleepSound>())
@@ -504,6 +529,34 @@ public static class LoopTest
         return ok ? 0 : 1;
     }
 
+    /// "--sounds": the "Apply the equalizer to these sounds" setting. Plays pink noise from the built-in
+    /// sounds while the equalizer turns everything down by 12 dB, and records the real output: the noise
+    /// must come out 12 dB quieter with the setting on, and untouched with it off.
+    static int SoundsTest(MMDevice sink, MMDevice dev)
+    {
+        using var pipeline = new Pipeline(sink, dev, new Preset { Preamp = -12 }, new Analyzer());
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double Level(bool throughEq)
+        {
+            using var sound = new Ambience(dev, pipeline, SleepSound.pink, 0.15f, null, throughEq);
+            Thread.Sleep(1200); // the sound glides in
+            using var rec = new Recorder(dev, clock);
+            Thread.Sleep(2500);
+            float[] x;
+            lock (rec.X) x = rec.X.ToArray();
+            double sum = 0;
+            foreach (float v in x) sum += v * v;
+            Console.WriteLine($"equalized: {throughEq,-5}  in the pipeline: {sound.Hosted,-5}  level {10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12)):0.0} dB");
+            return 10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12));
+        }
+        double plain = Level(false);
+        Thread.Sleep(500);
+        double shaped = Level(true);
+        bool ok = Math.Abs(shaped - plain + 12) < 1.5;
+        Console.WriteLine($"{(ok ? "ok  " : "FAIL")} the equalizer's -12 dB reaches the sound only with the setting on (difference {shaped - plain:0.0} dB)");
+        return ok ? 0 : 1;
+    }
+
     /// "--delay": how much later a sound reaches the real output than it reached the pass-through device.
     /// Plays quiet noise, records both devices against one clock, and finds the shift that lines them up.
     /// "--buffer <ms>" and "--out <ms>" try other buffer sizes.
@@ -576,6 +629,7 @@ public static class LoopTest
         if (sink == null || dev == null || sink.ID == dev.ID) { Console.WriteLine("FAIL need a pass-through device and a different output"); return 2; }
 
         if (args.Contains("--exclusive")) return ExclusiveTest(sink, dev);
+        if (args.Contains("--sounds")) return SoundsTest(sink, dev);
         if (args.Contains("--delay")) return Delay(sink, dev, args);
         var recorded = new List<float>();
         using var pipeline = new Pipeline(sink, dev, new Preset(), new Analyzer());

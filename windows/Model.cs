@@ -101,6 +101,7 @@ public sealed class Settings
 
     // Windows only.
     public string Theme { get; set; } = "system";           // "system" (follow Windows), "dark" or "light"
+    public bool SoundsThroughEq { get; set; }               // the built-in sounds pass the equalizer like any other sound
     public bool LowDelay { get; set; }                      // take the output for Bassment alone (WASAPI exclusive mode)
     public double BufferMs { get; set; }                    // buffer length this machine turned out to need; 0 = not learned yet
     public string Sink { get; set; } = "";                  // pass-through device id; "" = pick automatically

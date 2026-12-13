@@ -197,6 +197,24 @@ static void ambient_next(ambient *a, float *out_l, float *out_r)
     *out_r = r + bl * a->bell_pan;
 }
 
+void bm_bass_hit(bm_bass *v, float level, float inc)
+{
+    v->env = level;
+    v->inc = inc;
+}
+
+float bm_bass_next(bm_bass *v, float decay, float attack)
+{
+    float b;
+    if (!(v->env > 1e-4f)) return 0;
+    v->phase += v->inc;
+    if (v->phase >= 1) v->phase -= 1;
+    v->gain = v->env > v->gain ? v->gain + (v->env - v->gain) * attack : v->env;
+    b = sinf(2 * PI * v->phase);
+    v->env *= decay;
+    return (b + 0.15f * b * b * b) * v->gain; /* a little odd harmonic so it shows on small speakers */
+}
+
 /* ---- Lo-fi ----
  * Generative lo-fi hip-hop for working: swung drums, jazzy electric-piano chords, a round bass,
  * a sparse melody, vinyl crackle and a dark low-pass. Chords, drum fills and melody change every bar. */
@@ -232,7 +250,8 @@ typedef struct {
     float kick_env, kick_phase, kick_freq;
     float snare_env, snare_phase, sn_hp, sn_lp, tone_env;
     float hat_env, hat_hp1, hat_hp2;
-    float bass_env, bass_phase, bass_inc;
+    bm_bass bass;
+    float a_bass;
     float crackle, hiss, wow;
     float lp_l[2], lp_r[2];
     float d_kick, d_pitch, d_snare, d_tone, d_hat, d_bass, d_click;
@@ -269,6 +288,7 @@ static void lofi_init(lofi *s, float fs)
     s->d_tone = decay_for(0.04f, fs);
     s->d_hat = decay_for(0.03f, fs);
     s->d_bass = decay_for(0.55f, fs);
+    s->a_bass = 1 - expf(-1 / (0.004f * fs));
     s->d_click = decay_for(0.0008f, fs);
     s->a_sn_hp = pole_for(900, fs);
     s->a_sn_lp = pole_for(5000, fs);
@@ -344,12 +364,10 @@ static void lofi_trigger(lofi *s, int step)
     if (step == 4 || step == 12 || (step == 15 && s->ghost)) {
         s->snare_env = step == 15 ? 0.08f : 0.3f * (0.9f + 0.2f * random01(&s->seed));
         s->tone_env = s->snare_env;
+        s->snare_phase = 0; /* the tone starts from zero, not mid-wave */
     }
     if (s->hats[step] > 0) s->hat_env = s->hats[step] * 0.12f;
-    if (step == 0 || step == s->bass_second) {
-        s->bass_env = step == 0 ? 0.32f : 0.24f;
-        s->bass_inc = midi_hz(c->bass) / s->fs;
-    }
+    if (step == 0 || step == s->bass_second) bm_bass_hit(&s->bass, step == 0 ? 0.32f : 0.24f, midi_hz(c->bass) / s->fs);
 }
 
 static void lofi_next(lofi *s, float *out_l, float *out_r)
@@ -416,14 +434,7 @@ static void lofi_next(lofi *s, float *out_l, float *out_r)
         hat = (h1 - s->hat_hp2) * s->hat_env;
         s->hat_env *= s->d_hat;
     }
-    if (s->bass_env > 1e-4f) {
-        float b;
-        s->bass_phase += s->bass_inc;
-        if (s->bass_phase >= 1) s->bass_phase -= 1;
-        b = sinf(2 * PI * s->bass_phase);
-        drums += (b + 0.15f * b * b * b) * s->bass_env; /* a little odd harmonic so it shows on small speakers */
-        s->bass_env *= s->d_bass;
-    }
+    drums += bm_bass_next(&s->bass, s->d_bass, s->a_bass);
     if (random01(&s->seed) < 5 / s->fs) s->crackle = 0.05f + 0.15f * random01(&s->seed); /* vinyl */
     s->crackle *= s->d_click;
     s->hiss += s->a_hiss * (w - s->hiss);

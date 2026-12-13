@@ -121,6 +121,14 @@ BM_API float bm_sound_volume(const bm_sound *sound);
 /* Fills frames samples of left and right, each within -1...1. */
 BM_API void bm_sound_render(bm_sound *sound, float *left, float *right, int32_t frames);
 
+/* The bass voice of BM_SOUND_LOFI, public so it can be tested alone. bm_bass_hit starts a note at a peak
+ * level with a phase step per sample (frequency / sample rate); bm_bass_next returns the next sample.
+ * decay: the level's factor per sample. attack: the share of the way to the note's level covered per
+ * sample, so a note swells in rather than starting at full level in the middle of the wave (a click). */
+typedef struct { float env, gain, phase, inc; } bm_bass;
+BM_API void bm_bass_hit(bm_bass *voice, float level, float inc);
+BM_API float bm_bass_next(bm_bass *voice, float decay, float attack);
+
 /* Length in seconds of one breath of BM_SOUND_BREATHE after it has played for so many seconds:
  * 6 breaths a minute, slowing to 4.5 over 20 minutes. */
 BM_API float bm_breath_period(float seconds);
