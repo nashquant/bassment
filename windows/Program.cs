@@ -549,6 +549,21 @@ public static class LoopTest
             Console.WriteLine($"equalized: {throughEq,-5}  in the pipeline: {sound.Hosted,-5}  level {10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12)):0.0} dB");
             return 10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12));
         }
+        double quiet;
+        using (var rec = new Recorder(dev, clock))
+        {
+            Thread.Sleep(1500);
+            float[] x;
+            lock (rec.X) x = rec.X.ToArray();
+            double sum = 0;
+            foreach (float v in x) sum += v * v;
+            quiet = 10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12));
+        }
+        if (quiet > -55)
+        {
+            Console.WriteLine($"SKIP other sound is playing on the output ({quiet:0.0} dB) and would drown the test noise: pause it and run again");
+            return 2;
+        }
         double plain = Level(false);
         Thread.Sleep(500);
         double shaped = Level(true);
