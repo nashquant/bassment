@@ -5,7 +5,7 @@ using System.Threading;
 
 namespace Bassment;
 
-/// One RBJ cookbook biquad, normalized (a0 = 1). The same coefficients filter the audio and draw the curve.
+/// One RBJ cookbook biquad, normalized (a0 = 1), as the shared core computes it.
 public readonly struct Biquad
 {
     public readonly double B0, B1, B2, A1, A2;
@@ -14,71 +14,34 @@ public readonly struct Biquad
 
     public static Biquad Make(Band b, double fs)
     {
-        if (!b.On) return Identity;
-        double f0 = Math.Min(Math.Max(b.Freq, 10), fs * 0.45);
-        double A = Math.Pow(10, (b.Kind.HasGain() ? b.Gain : 0) / 40.0);
-        double w0 = 2 * Math.PI * f0 / fs, c = Math.Cos(w0), s = Math.Sin(w0);
-        double q = b.Kind.HasQ() ? Math.Max(b.Q, 0.1) : 1 / Math.Sqrt(2);
-        double al = s / (2 * q), sa = 2 * Math.Sqrt(A) * al;
-        double b0, b1, b2, a0, a1, a2;
-        switch (b.Kind)
-        {
-            case FilterKind.peak:
-                (b0, b1, b2, a0, a1, a2) = (1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
-                break;
-            case FilterKind.lowShelf:
-                (b0, b1, b2) = (A * ((A + 1) - (A - 1) * c + sa), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sa));
-                (a0, a1, a2) = ((A + 1) + (A - 1) * c + sa, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sa);
-                break;
-            case FilterKind.highShelf:
-                (b0, b1, b2) = (A * ((A + 1) + (A - 1) * c + sa), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sa));
-                (a0, a1, a2) = ((A + 1) - (A - 1) * c + sa, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sa);
-                break;
-            case FilterKind.lowPass:
-                (b0, b1, b2, a0, a1, a2) = ((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al);
-                break;
-            case FilterKind.highPass:
-                (b0, b1, b2, a0, a1, a2) = ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
-                break;
-            case FilterKind.bandPass:
-                (b0, b1, b2, a0, a1, a2) = (al, 0, -al, 1 + al, -2 * c, 1 - al);
-                break;
-            default: // notch
-                (b0, b1, b2, a0, a1, a2) = (1, -2 * c, 1, 1 + al, -2 * c, 1 - al);
-                break;
-        }
-        return new Biquad(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
-    }
-
-    public double MagnitudeDb(double f, double fs)
-    {
-        double w = 2 * Math.PI * f / fs;
-        double Mag(double x0, double x1, double x2)
-        {
-            double re = x0 + x1 * Math.Cos(w) + x2 * Math.Cos(2 * w);
-            double im = x1 * Math.Sin(w) + x2 * Math.Sin(2 * w);
-            return re * re + im * im;
-        }
-        return 10 * Math.Log10(Math.Max(Mag(B0, B1, B2), 1e-20) / Math.Max(Mag(1, A1, A2), 1e-20));
+        var k = new double[5];
+        Core.bm_biquad(new Core.BmBand(b), fs, k);
+        return new Biquad(k[0], k[1], k[2], k[3], k[4]);
     }
 }
 
+/// The EQ curve, from the shared core: what is drawn is what the filters do.
 public static class Curve
 {
     public const int MaxBands = 32;
 
-    public static double BandDb(Band b, double f, double fs) => b.On ? Biquad.Make(b, fs).MagnitudeDb(f, fs) : 0;
+    /// Gain of the bands (preamp included) at frequency f, in dB.
+    public static double ResponseDb(IReadOnlyList<Band> bands, float preamp, double f, double fs) =>
+        Core.bm_response_db(Core.Pack(bands), bands.Count, preamp, f, fs);
 
-    public static double ResponseDb(Preset p, double f, double fs) => p.Preamp + p.Bands.Sum(b => BandDb(b, f, fs));
+    public static double ResponseDb(Preset p, double f, double fs) => ResponseDb(p.Bands, p.Preamp, f, fs);
+
+    /// The same at many frequencies.
+    public static double[] ResponseDb(IReadOnlyList<Band> bands, float preamp, double[] freqs, double fs)
+    {
+        var packed = Core.Pack(bands);
+        var db = new double[freqs.Length];
+        for (int i = 0; i < db.Length; i++) db[i] = Core.bm_response_db(packed, packed.Length, preamp, freqs[i], fs);
+        return db;
+    }
 
     /// Negative gain that keeps the curve's highest point at 0 dB, so boosts never clip.
-    public static float AutoPreamp(List<Band> bands)
-    {
-        var p = new Preset { Bands = bands };
-        double peak = 0;
-        for (int i = 0; i < 120; i++) peak = Math.Max(peak, ResponseDb(p, 20 * Math.Pow(1000, i / 119.0), 48000));
-        return (float)-Math.Min(peak, 24);
-    }
+    public static float AutoPreamp(List<Band> bands) => Core.bm_auto_preamp(Core.Pack(bands), bands.Count);
 }
 
 /// The EQ itself: a cascade of biquads per channel. Coefficients are swapped atomically from the UI thread.
@@ -473,6 +436,25 @@ public sealed class Analyzer
 
     public void Clear() => Array.Clear(ring);
 
+    // What Bassment plays itself (the sleep sounds) never passes the capture, so it has a ring of its own.
+    // The graph adds it in; auto mode does not, since it judges the music alone.
+    readonly float[] own = new float[DisplaySize * 2];
+    volatile int ownHead;
+    long ownAt; // time of the last write: once the sound stops, the ring is stale
+
+    /// Audio thread of the sleep sounds.
+    public void WriteOwn(float[] l, float[] r, int frames)
+    {
+        int h = ownHead, mask = own.Length - 1;
+        for (int i = 0; i < frames; i++)
+        {
+            own[h] = (l[i] + r[i]) * 0.5f;
+            h = (h + 1) & mask;
+        }
+        ownHead = h;
+        Volatile.Write(ref ownAt, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
     public float Peak()
     {
         float m = 0;
@@ -482,13 +464,14 @@ public sealed class Analyzer
 
     /// Squared FFT magnitudes (n/2 bins) of the latest n samples, Hann-windowed.
     /// Scaled like vDSP's real FFT (2× the DFT), so thresholds match the Mac app.
-    float[] Magnitudes(int n)
+    float[] Magnitudes(int n) => Magnitudes(n, ring, head);
+
+    static float[] Magnitudes(int n, float[] ring, int h)
     {
-        int h = head;
         var re = new double[n];
         var im = new double[n];
         for (int i = 0; i < n; i++)
-            re[i] = ring[(h - n + i + Size) & (Size - 1)] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / n));
+            re[i] = ring[(h - n + i + ring.Length) & (ring.Length - 1)] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / n));
         Fft(re, im);
         var mags = new float[n / 2];
         for (int i = 0; i < n / 2; i++) mags[i] = (float)(4 * (re[i] * re[i] + im[i] * im[i]));
@@ -528,22 +511,8 @@ public sealed class Analyzer
 
     /// Low (30–150 Hz) and high (2–12 kHz) energy relative to mid (150 Hz–2 kHz), in dB.
     /// Null when the signal is near silence.
-    public (float low, float high)? Balance(double fs)
-    {
-        var mags = Magnitudes(Size);
-        double n = Size;
-        float BandSum(double f0, double f1)
-        {
-            int b0 = Math.Max(1, (int)(f0 / fs * n)), b1 = Math.Min(mags.Length - 1, (int)(f1 / fs * n));
-            float s = 0;
-            for (int i = b0; i <= b1; i++) s += mags[i];
-            return s;
-        }
-        float low = BandSum(30, 150), mid = BandSum(150, 2000), high = BandSum(2000, 12000);
-        // Below roughly -50 dBFS there is no music to judge (pause, silence, fade).
-        if (!(low + mid + high > 1e-5f * (float)(n * n) / 4) || mid <= 0) return null;
-        return (10 * MathF.Log10(Math.Max(low, 1e-12f) / mid), 10 * MathF.Log10(Math.Max(high, 1e-12f) / mid));
-    }
+    public (float low, float high)? Balance(double fs) =>
+        Core.bm_balance(Magnitudes(Size), Size / 2, fs, out float low, out float high) != 0 ? (low, high) : null;
 
     /// dBFS (approx.) at `points` log-spaced frequencies from 20 Hz to 20 kHz.
     /// Each point is the power in a 1/6-octave band around it, read from a line drawn through the FFT bins.
@@ -553,6 +522,12 @@ public sealed class Analyzer
     {
         const int n = DisplaySize;
         var mags = Magnitudes(n);
+        long ownWritten = Volatile.Read(ref ownAt);
+        if (ownWritten != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - ownWritten < System.Diagnostics.Stopwatch.Frequency / 4)
+        {
+            var more = Magnitudes(n, own, ownHead); // powers add: the two sounds are unrelated
+            for (int i = 0; i < mags.Length; i++) mags[i] += more[i];
+        }
         float reference = 20 * MathF.Log10(n / 2f);
         double half = Math.Pow(2, 1.0 / 12);
         var result = new float[points];
@@ -594,33 +569,27 @@ public sealed class AutoEq
     public int Samples;         // readings behind Reference
     public float Bass, Treble;  // offsets added to the Bass / Treble sliders
 
-    public const float Limit = 6;       // dB, either way
-    public const float Slew = 0.5f;     // dB per second
-    public const float Strength = 0.7f;
+    public const float Limit = Core.AutoLimit; // dB, either way
 
     public AutoEq Clone() => new()
     {
         Short = (float[]?)Short?.Clone(), Reference = (float[]?)Reference?.Clone(), Samples = Samples, Bass = Bass, Treble = Treble,
     };
 
+    /// One reading of Analyzer.Balance, dt seconds after the last. The rule itself is in the shared core.
     public void Update(float low, float high, float dt)
     {
-        var x = new[] { low, high };
-        Samples++;
-        var s = Short == null ? x : Short.Zip(x, (a, b) => a + (b - a) * Math.Min(1, dt / 12)).ToArray();
-        // Plain mean of everything heard until it spans ~20 min, then a moving average.
-        float alpha = Math.Max(dt / 1200, 1f / Samples);
-        var r = Reference == null ? x : Reference.Zip(x, (a, b) => a + (b - a) * alpha).ToArray();
-        Short = s;
-        Reference = r;
-        bool learned = Samples * dt >= 60; // judge nothing before a minute of music
-        float Step(float current, float dev)
+        var a = new Core.BmAuto
         {
-            float target = learned ? Math.Clamp(-dev * Strength, -Limit, Limit) : 0;
-            float maxStep = Slew * dt;
-            return current + Math.Clamp(target - current, -maxStep, maxStep);
-        }
-        Bass = Step(Bass, s[0] - r[0]);
-        Treble = Step(Treble, s[1] - r[1]);
+            ShortLow = Short?[0] ?? 0, ShortHigh = Short?[1] ?? 0, HasShort = Short == null ? 0 : 1,
+            ReferenceLow = Reference?[0] ?? 0, ReferenceHigh = Reference?[1] ?? 0, HasReference = Reference == null ? 0 : 1,
+            Samples = Samples, Bass = Bass, Treble = Treble,
+        };
+        Core.bm_auto_update(ref a, low, high, dt);
+        Short = new[] { a.ShortLow, a.ShortHigh };
+        Reference = new[] { a.ReferenceLow, a.ReferenceHigh };
+        Samples = a.Samples;
+        Bass = a.Bass;
+        Treble = a.Treble;
     }
 }

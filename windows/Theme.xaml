@@ -126,7 +126,6 @@
         </Setter>
     </Style>
     <Style TargetType="Slider">
-        <Setter Property="IsMoveToPointEnabled" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">

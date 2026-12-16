@@ -169,12 +169,20 @@ public sealed class Pipeline : IWaveProvider, IDisposable
     public bool Exclusive { get; }
     /// With the device to ourselves there is no second stream for the sleep sounds: they are mixed in here.
     public volatile Ambience? Extra;
+    /// Whether Extra joins before the equalizer and room (it is then shaped like the music) or after them.
+    public volatile bool ExtraThroughEq;
     /// Exclusive mode also skips Windows' own volume control, unless the device has a hardware one.
     public volatile float OutputGain = 1;
     float outputGain = 1;
     int bits; // of one output sample: 32 (float), 24 or 16
 
     public const int ExclusiveMs = 5; // the device's own buffer in exclusive mode
+
+    /// How often the device asked for sound later than it can bridge: each one is an audible glitch,
+    /// whatever is playing. (The bridge's underruns are something else: the source running dry.)
+    public int LateReads { get; private set; }
+    public double MaxReadGapMs { get; private set; }
+    long lastRead;
 
     public Pipeline(MMDevice sink, MMDevice device, Preset preset, Analyzer analyzer, double bufferMs = Bridge.DefaultMs, int outputMs = 10, bool exclusive = false)
     {
@@ -302,6 +310,15 @@ public sealed class Pipeline : IWaveProvider, IDisposable
     {
         var bytes = buffer.AsSpan(offset, count);
         int ch = outChannels, size = bits / 8, total = count / (size * ch), done = 0;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (lastRead != 0)
+        {
+            double gap = (now - lastRead) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            double buffered = Exclusive ? 2 * ExclusiveMs : 20; // what the device holds beyond one request
+            if (gap > MaxReadGapMs) MaxReadGapMs = gap;
+            if (gap > buffered) LateReads++;
+        }
+        lastRead = now;
         bytes.Clear(); // every channel beyond the first two stays silent
         while (done < total)
         {
@@ -319,9 +336,11 @@ public sealed class Pipeline : IWaveProvider, IDisposable
                 if (Math.Abs(inputGain - target) < 1e-4f) inputGain = target;
             }
             analyzer.Write(l, r, n); // the analyzer sees the music before EQ: auto mode judges the source
+            bool shaped = ExtraThroughEq;
+            if (shaped) Extra?.Mix(l, r, n);
             eq.Process(l, r, n);
             reverb.Process(l, r, n);
-            Extra?.Mix(l, r, n);
+            if (!shaped) Extra?.Mix(l, r, n);
             limiter.Process(l, r, n);
             float volume = OutputGain;
             if (volume != 1 || outputGain != 1)
@@ -396,7 +415,8 @@ public sealed class Pipeline : IWaveProvider, IDisposable
 /// Plays a NoiseGen straight to the real output with its own stream. It never passes through the
 /// pass-through device, so these sounds skip the EQ and play even with the EQ off.
 /// When the pipeline has the output to itself ("Low delay") no second stream can play there: the
-/// pipeline then mixes these sounds in after its EQ instead.
+/// pipeline then mixes these sounds in after its EQ instead. And when the user wants the sounds
+/// equalized too, the pipeline mixes them in before its EQ.
 public sealed class Ambience : IWaveProvider, IDisposable
 {
     readonly WasapiOut? output;
@@ -423,16 +443,20 @@ public sealed class Ambience : IWaveProvider, IDisposable
         set => gen.Target = value;
     }
 
-    public Ambience(MMDevice device, Pipeline? pipeline, SleepSound sound, float gain)
+    readonly Analyzer? analyzer; // the graph shows these sounds too
+
+    public Ambience(MMDevice device, Pipeline? pipeline, SleepSound sound, float gain, Analyzer? analyzer = null, bool throughEq = false)
     {
+        this.analyzer = analyzer;
         using (var client = device.AudioClient) WaveFormat = client.MixFormat;
         (int rate, channels) = Devices.FloatFormat(WaveFormat, Devices.Name(device));
         gen = new NoiseGen(rate) { Sound = sound, Target = gain };
         reverb = new Reverb(rate);
         SetReverb(sound);
-        if (pipeline is { Exclusive: true })
+        if (pipeline != null && (pipeline.Exclusive || throughEq))
         {
             host = pipeline;
+            host.ExtraThroughEq = throughEq;
             host.Extra = this;
             return;
         }
@@ -447,6 +471,7 @@ public sealed class Ambience : IWaveProvider, IDisposable
         n = Math.Min(n, l.Length);
         gen.Render(l, r, n);
         reverb.Process(l, r, n);
+        analyzer?.WriteOwn(l, r, n);
         for (int i = 0; i < n; i++)
         {
             outL[i] += l[i];
@@ -472,6 +497,7 @@ public sealed class Ambience : IWaveProvider, IDisposable
             int n = Math.Min(total - done, l.Length);
             gen.Render(l, r, n);
             reverb.Process(l, r, n);
+            analyzer?.WriteOwn(l, r, n);
             for (int i = 0; i < n; i++)
             {
                 int k = (done + i) * channels;

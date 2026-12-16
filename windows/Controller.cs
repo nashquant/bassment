@@ -393,10 +393,10 @@ public sealed class Controller : IMMNotificationClient
         HookVolume();
         // The sleep sounds either have their own stream or ride in the pipeline (low delay): start them
         // again where they now belong. Taking the output for ourselves also ends their own stream.
-        if (Sleeping && output != null && (ambience == null || ambience.Hosted || LowDelayActive))
+        if (Sleeping && output != null && (ambience == null || ambience.Hosted || LowDelayActive || (S.SoundsThroughEq && pipeline != null)))
         {
             ambience?.Dispose();
-            try { ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel * sleepFade); }
+            try { ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel * sleepFade, Analyzer, S.SoundsThroughEq); }
             catch { ambience = null; StopSleep(false); }
         }
         RefreshApps();
@@ -405,6 +405,24 @@ public sealed class Controller : IMMNotificationClient
 
     /// "Low delay" is on and the output accepted it.
     public bool LowDelayActive => pipeline?.Exclusive == true;
+
+    /// Whether the built-in sounds are equalized. They are whenever they ride in the pipeline before its EQ,
+    /// which needs the EQ to be on; with it off they play as they are.
+    public bool SoundsShaped => ambience is { Hosted: true } && pipeline?.ExtraThroughEq == true;
+
+    public void SetSoundsThroughEq(bool on)
+    {
+        if (S.SoundsThroughEq == on) return;
+        S.SoundsThroughEq = on;
+        Save();
+        if (Sleeping && output != null) // move the playing sound to where it now belongs
+        {
+            ambience?.Dispose();
+            try { ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel * sleepFade, Analyzer, on); }
+            catch { ambience = null; StopSleep(false); }
+        }
+        Fire();
+    }
 
     public void SetLowDelay(bool on)
     {
@@ -446,7 +464,7 @@ public sealed class Controller : IMMNotificationClient
         {
             RestoreVolume();
             ambience?.Dispose();
-            try { ambience = new Ambience(dev, pipeline, SleepSoundValue, S.SleepLevel * sleepFade); }
+            try { ambience = new Ambience(dev, pipeline, SleepSoundValue, S.SleepLevel * sleepFade, Analyzer, S.SoundsThroughEq); }
             catch { ambience = null; StopSleep(false); }
         }
     }
@@ -543,7 +561,7 @@ public sealed class Controller : IMMNotificationClient
         try
         {
             if (output == null) throw new InvalidOperationException("no output device");
-            ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel);
+            ambience = new Ambience(output, pipeline, SleepSoundValue, S.SleepLevel, Analyzer, S.SoundsThroughEq);
             Sleeping = true;
             RestartSleepTimer();
         }
@@ -638,7 +656,7 @@ public sealed class Controller : IMMNotificationClient
             Save();
         }
         if (Log.Debug && pipeline is { } p)
-            Log.Write($"peak={Analyzer.Peak():0.0000} fill={p.Bridge.FillMs:0.0}/{p.Bridge.TargetMs:0} ms adj={p.Bridge.Adjust * 1e6:0} ppm underruns={p.Bridge.Underruns}");
+            Log.Write($"peak={Analyzer.Peak():0.0000} fill={p.Bridge.FillMs:0.0}/{p.Bridge.TargetMs:0} ms adj={p.Bridge.Adjust * 1e6:0} ppm underruns={p.Bridge.Underruns} late={p.LateReads} maxgap={p.MaxReadGapMs:0.0} ms");
     }
 
     void SettingsChanged()

@@ -284,6 +284,12 @@ public static class SelfTest
         Expect(mac.Presets[0].Bands[0].Kind == FilterKind.lowShelf && mac.Presets[0].Room == Room.mediumHall
                && Controller.CustomId(mac.Presets[0]) == mac.Style, "reads the Mac app's settings.json");
 
+        Expect(Genre.All.Length == 25 && Genre.All.All(g => g.Gains.Length == Genre.Freqs.Length && g.Id != "" && g.Name != "")
+               && Genre.Find("flat")!.Gains.All(v => v == 0) && Genre.Find("bassBooster")!.Gains[0] == 11 && Genre.GraphicQ == 2.87f,
+               "presets.json: 25 presets on the 10 graphic bands");
+        Expect(AutoEqFile.Parse("Preamp: -6 dB\r\nFilter 1: ON HPQ Fc 30 Hz Q 0.7\nFilter 2: OFF PK Fc 100 Hz Gain 1 dB Q 1\nFilter 3: ON LS Fc 1e2 Hz Gain -1.5 dB\nFilter 4: ON PK Fc abc Hz Gain 1 dB Q 1")
+               is { Count: 2 } two && two[0].Kind == FilterKind.highPass && two[0].Q == 0.7f && two[1].Kind == FilterKind.lowShelf
+               && two[1].Freq == 100 && two[1].Gain == -1.5f && two[1].Q == 0.71f, "AutoEQ parser skips what it cannot use");
         var parsed = AutoEqFile.Parse(AutoEqFile.Known[0].Text);
         Expect(parsed.Count == 10 && parsed[0].Kind == FilterKind.lowShelf && parsed[1].Freq == 9465 && parsed[1].Q == 3.34f, "AutoEQ parse");
 
@@ -314,7 +320,44 @@ public static class SelfTest
         Expect(an.Balance(48000) is { } bal && Math.Abs(bal.low - 20) < 1 && bal.high < -40, "analyzer: 60 Hz 20 dB over 1 kHz reads +20 dB low");
         an.Clear();
         Expect(an.Balance(48000) == null, "analyzer: silence is not judged");
+        // The graph smooths over time, so read it the way the window does: many times a second.
+        float Watch(int ms)
+        {
+            float top = -120;
+            for (int t = 0; t < ms; t += 20) { top = an.Spectrum(200, 48000).Max(); Thread.Sleep(20); }
+            return top;
+        }
+        float before = Watch(2500);
+        an.WriteOwn(full, full, full.Length);
+        float shown = Watch(160);
+        Expect(before < -50 && Math.Abs(shown) < 1.5 && an.Balance(48000) == null, "analyzer: Bassment's own sounds show in the graph but are not judged");
+        Expect(Watch(2500) < -50, "analyzer: a sound that stopped fades from the graph");
 
+        {
+            // Bass notes of the lo-fi sound, struck at every point of the wave: the level may never jump.
+            float decay = MathF.Exp(-1 / (0.55f * 48000));
+            (float jump, float loudest) Strike(float swell)
+            {
+                var voice = new Core.Bass();
+                float last = 0, jump = 0, loudest = 0;
+                for (int note = 0; note < 400; note++)
+                {
+                    Core.bm_bass_hit(ref voice, note % 2 == 0 ? 0.32f : 0.24f, (65 + note % 46) / 48000f);
+                    for (int i = 0, len = 9000 + note * 37; i < len; i++)
+                    {
+                        float x = Core.bm_bass_next(ref voice, decay, swell);
+                        jump = Math.Max(jump, Math.Abs(x - last));
+                        loudest = Math.Max(loudest, Math.Abs(x));
+                        last = x;
+                    }
+                }
+                return (jump, loudest);
+            }
+            var (jump, loudest) = Strike(1 - MathF.Exp(-1 / (0.004f * 48000)));
+            var (abrupt, _) = Strike(1); // no swell, as it used to be: this is the click
+            Expect(jump < 0.01f && loudest > 0.25f && abrupt > 0.1f,
+                   $"lo-fi: bass notes start without a click (largest step {jump:0.0000}; without the swell {abrupt:0.00})");
+        }
         Expect(NoiseGen.BreathPeriod(0) == 10 && Math.Abs(NoiseGen.BreathPeriod(600) - 11.65f) < 0.01f
                && NoiseGen.BreathPeriod(3600) == 13.3f, "breathing: 6/min, slowing to 4.5/min over 20 min");
         foreach (var sound in Enum.GetValues<SleepSound>())
@@ -486,6 +529,49 @@ public static class LoopTest
         return ok ? 0 : 1;
     }
 
+    /// "--sounds": the "Apply the equalizer to these sounds" setting. Plays pink noise from the built-in
+    /// sounds while the equalizer turns everything down by 12 dB, and records the real output: the noise
+    /// must come out 12 dB quieter with the setting on, and untouched with it off.
+    static int SoundsTest(MMDevice sink, MMDevice dev)
+    {
+        using var pipeline = new Pipeline(sink, dev, new Preset { Preamp = -12 }, new Analyzer());
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double Level(bool throughEq)
+        {
+            using var sound = new Ambience(dev, pipeline, SleepSound.pink, 0.15f, null, throughEq);
+            Thread.Sleep(1200); // the sound glides in
+            using var rec = new Recorder(dev, clock);
+            Thread.Sleep(2500);
+            float[] x;
+            lock (rec.X) x = rec.X.ToArray();
+            double sum = 0;
+            foreach (float v in x) sum += v * v;
+            Console.WriteLine($"equalized: {throughEq,-5}  in the pipeline: {sound.Hosted,-5}  level {10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12)):0.0} dB");
+            return 10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12));
+        }
+        double quiet;
+        using (var rec = new Recorder(dev, clock))
+        {
+            Thread.Sleep(1500);
+            float[] x;
+            lock (rec.X) x = rec.X.ToArray();
+            double sum = 0;
+            foreach (float v in x) sum += v * v;
+            quiet = 10 * Math.Log10(Math.Max(sum / Math.Max(x.Length, 1), 1e-12));
+        }
+        if (quiet > -55)
+        {
+            Console.WriteLine($"SKIP other sound is playing on the output ({quiet:0.0} dB) and would drown the test noise: pause it and run again");
+            return 2;
+        }
+        double plain = Level(false);
+        Thread.Sleep(500);
+        double shaped = Level(true);
+        bool ok = Math.Abs(shaped - plain + 12) < 1.5;
+        Console.WriteLine($"{(ok ? "ok  " : "FAIL")} the equalizer's -12 dB reaches the sound only with the setting on (difference {shaped - plain:0.0} dB)");
+        return ok ? 0 : 1;
+    }
+
     /// "--delay": how much later a sound reaches the real output than it reached the pass-through device.
     /// Plays quiet noise, records both devices against one clock, and finds the shift that lines them up.
     /// "--buffer <ms>" and "--out <ms>" try other buffer sizes.
@@ -558,6 +644,7 @@ public static class LoopTest
         if (sink == null || dev == null || sink.ID == dev.ID) { Console.WriteLine("FAIL need a pass-through device and a different output"); return 2; }
 
         if (args.Contains("--exclusive")) return ExclusiveTest(sink, dev);
+        if (args.Contains("--sounds")) return SoundsTest(sink, dev);
         if (args.Contains("--delay")) return Delay(sink, dev, args);
         var recorded = new List<float>();
         using var pipeline = new Pipeline(sink, dev, new Preset(), new Analyzer());

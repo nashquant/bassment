@@ -51,6 +51,7 @@ public sealed class MainWindow : Window
     readonly StackPanel editor = new(), apps = new();
     readonly ComboBox sinkBox = new() { Width = 330 }, outputBox = new() { Width = 330 }, themeBox = new() { Width = 170 };
     readonly CheckBox autostart = new() { Content = "Start with Windows (in the tray)", Margin = new Thickness(0, 8, 0, 0) };
+    readonly CheckBox soundsEq = new() { Content = "Apply the equalizer to these sounds", Margin = new Thickness(0, 8, 0, 0) };
     readonly CheckBox lowDelay = new() { Content = "Low delay", Margin = new Thickness(0, 8, 0, 0) };
     readonly TextBlock lowDelayNote = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(24, 2, 0, 0) };
     readonly Expander setup;
@@ -94,6 +95,7 @@ public sealed class MainWindow : Window
         sleepPlaying.Children.Add(sleepLevel);
         root.Children.Add(sleepPlaying);
         root.Children.Add(sleepText);
+        root.Children.Add(soundsEq);
 
         root.Children.Add(Tint(new TextBlock
         {
@@ -239,6 +241,7 @@ public sealed class MainWindow : Window
             c.Change(s => s.Theme = (string)i.Tag);
             Theme.Set(c.S.Theme);
         };
+        soundsEq.Click += (_, _) => c.SetSoundsThroughEq(soundsEq.IsChecked == true);
         lowDelay.Click += (_, _) => c.SetLowDelay(lowDelay.IsChecked == true);
         autostart.Click += (_, _) => { Autostart.Set(autostart.IsChecked == true); autostartOn = Autostart.IsOn; };
     }
@@ -334,6 +337,7 @@ public sealed class MainWindow : Window
             FillDevices(outputBox, c.OutputChoices(), c.OutputId);
             autostart.IsChecked = autostartOn;
             lowDelay.IsChecked = s.LowDelay;
+            soundsEq.IsChecked = s.SoundsThroughEq;
             lowDelayNote.Text = s.LowDelay && c.Pipeline != null && !c.LowDelayActive
                 ? $"{c.OutputName} did not allow it, so it plays the normal way. Check \"Allow applications to take exclusive control of this device\" in its Windows sound properties."
                 : "Sound arrives sooner: Bassment takes the output for itself and skips the Windows mixer. Apps set to play to that device by name (instead of the Windows default) go silent while the EQ is on.";
@@ -582,7 +586,7 @@ public sealed class EqGraph : FrameworkElement
                         new Point(X(f, w) + 3, h - 14));
 
         // Spectrum: -90…0 dBFS over the full height.
-        if (c.Pipeline != null || Controller.Passive)
+        if (c.Pipeline != null || c.Sleeping || Controller.Passive)
         {
             int pts = Math.Max(16, (int)(w / 3));
             var spec = c.Analyzer.Spectrum(pts, c.SampleRate);
@@ -616,16 +620,16 @@ public sealed class EqGraph : FrameworkElement
         }
 
         // Final curve, preamp excluded so the shape reads around 0 dB.
-        var filters = c.Effective.Bands.Select(b => Biquad.Make(b, c.SampleRate)).ToArray();
+        var freqs = new double[(int)(w / 2) + 1];
+        for (int i = 0; i < freqs.Length; i++) freqs[i] = Freq(i * 2, w);
+        var gains = Curve.ResponseDb(c.Effective.Bands, 0, freqs, c.SampleRate);
         var curve = new StreamGeometry();
         using (var g = curve.Open())
         {
-            for (double px = 0; px <= w; px += 2)
+            for (int i = 0; i < gains.Length; i++)
             {
-                double f = Freq(px, w), db = 0;
-                foreach (var q in filters) db += q.MagnitudeDb(f, c.SampleRate);
-                var pt = new Point(px, Math.Clamp(Y(db, h), -50, h + 50));
-                if (px == 0) g.BeginFigure(pt, false, false); else g.LineTo(pt, true, true);
+                var pt = new Point(i * 2, Math.Clamp(Y(gains[i], h), -50, h + 50));
+                if (i == 0) g.BeginFigure(pt, false, false); else g.LineTo(pt, true, true);
             }
         }
         dc.DrawGeometry(null, CurvePen, curve);

@@ -65,8 +65,27 @@ public static class Theme
         mode = initial;
         Load();
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Bassment;component/Theme.xaml", UriKind.Relative) });
+        EventManager.RegisterClassHandler(typeof(System.Windows.Controls.Slider), UIElement.PreviewMouseLeftButtonDownEvent,
+                                          new System.Windows.Input.MouseButtonEventHandler(SliderPressed));
         // Fires when the user changes Windows' theme; only matters while we follow it.
         SystemEvents.UserPreferenceChanged += (_, _) => app.Dispatcher.InvokeAsync(() => { if (mode == "system") Set(mode); });
+    }
+
+    /// A press on a slider's bar, away from its handle: the handle jumps there and the same press keeps
+    /// dragging it. (WPF's own "move to point" jumps but then leaves the handle behind.)
+    static void SliderPressed(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var slider = (System.Windows.Controls.Slider)sender;
+        if (slider.Template?.FindName("PART_Track", slider) is not System.Windows.Controls.Primitives.Track track
+            || track.Thumb is not { } thumb || thumb.IsMouseOver) return;
+        slider.Focus();
+        slider.Value = Math.Clamp(track.ValueFromPoint(e.GetPosition(track)), slider.Minimum, slider.Maximum);
+        slider.UpdateLayout(); // the handle is now under the pointer
+        thumb.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(e.MouseDevice, e.Timestamp, System.Windows.Input.MouseButton.Left)
+        {
+            RoutedEvent = UIElement.MouseLeftButtonDownEvent, Source = thumb,
+        });
+        e.Handled = true;
     }
 
     /// "system", "dark" or "light".

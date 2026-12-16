@@ -28,4 +28,17 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 
+  <!-- The shared core (..\core): C, built into bassment_core.dll and packed into Bassment.exe; presets are data. -->
+  <PropertyGroup>
+    <CoreOut>$(MSBuildProjectDirectory)\obj\core</CoreOut>
+  </PropertyGroup>
+  <ItemGroup>
+    <CoreSource Include="..\core\src\*.c;..\core\include\*.h;build-core.cmd" />
+    <EmbeddedResource Include="..\core\presets.json" LogicalName="presets.json" />
+    <None Include="$(CoreOut)\bassment_core.dll" Link="bassment_core.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildCore" BeforeTargets="BeforeBuild" Inputs="@(CoreSource)" Outputs="$(CoreOut)\bassment_core.dll">
+    <Exec Command="&quot;$(MSBuildProjectDirectory)\build-core.cmd&quot; &quot;$(CoreOut)&quot;" />
+  </Target>
+
 </Project>

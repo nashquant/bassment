@@ -1,0 +1,49 @@
+{
+  "comment": "Built-in presets for every Bassment app (macOS and Windows). Third-party preset values: see NOTICE. Blues, Funk and Sleep are ours.",
+  "graphic": { "freqs": [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "q": 2.87 },
+  "genres": [
+    { "id": "flat", "name": "Flat", "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { "id": "bassBooster", "name": "Bass Booster", "gains": [11, 8.5, 7, 5, 2.5, 0, 0, 0, 0, 0] },
+    { "id": "acoustic", "name": "Acoustic", "gains": [-8.3, 9.8, -15.68, 2.1, 18.22, 3.5, 7, 8.2, 7.1, 4.3] },
+    { "id": "blues", "name": "Blues", "gains": [5, 4, 3, 3, 1, 1, 3, 3, 3, 2] },
+    { "id": "classic", "name": "Classical", "gains": [9.5, 7.5, 6, 5, -3, -3, 0, 4.5, 6.5, 7.5] },
+    { "id": "dance", "name": "Dance", "gains": [7.14, 13.1, 9.98, 0, 3.84, 7.3, 10.3, 9.08, 7.18, 0] },
+    { "id": "deep", "name": "Deep", "gains": [9.9, 7.1, 3.5, 2, 5.7, 5, 2.9, -4.3, -7.1, -9.2] },
+    { "id": "electronic", "name": "Electronic", "gains": [8.5, 7.6, 2.4, 0, -4.3, 4.5, 1.7, 2.5, 7.9, 9.6] },
+    { "id": "funk", "name": "Funk", "gains": [10, 9, 6, 2, -2, -1, 2, 3, 2, 1] },
+    { "id": "hipHop", "name": "Hip-Hop", "gains": [10, 8.5, 3, 6, -2, -2, 3, -1, 4, 6] },
+    { "id": "jazz", "name": "Jazz", "gains": [8, 6, 3, 4.5, -3, -3, 0, 3, 6, 7.5] },
+    { "id": "latin", "name": "Latin", "gains": [9, 6, 0, 0, -3, -3, -3, 0, 6, 9] },
+    { "id": "loudness", "name": "Loudness", "gains": [12, 8, 0, 0, -4, 0, -2, -10, 10, 2] },
+    { "id": "lounge", "name": "Lounge", "gains": [-6, -3, -1, 3, 8, 5, 0, -3, 4, 2] },
+    { "id": "piano", "name": "Piano", "gains": [6, 4, 0, 5, 6, 3, 7, 9, 6, 7] },
+    { "id": "pop", "name": "Pop", "gains": [-3, -2, 0, 4, 8, 8, 4, 0, -2, -3] },
+    { "id": "rnb", "name": "R&B", "gains": [5.24, 13.84, 11.3, 2.66, -4.38, -3, 4.64, 5.3, 6, 7.5] },
+    { "id": "rock", "name": "Rock", "gains": [10, 8, 6, 3, -1, -2, 1, 5, 7, 9] },
+    { "id": "smallSpeakers", "name": "Small Speakers", "gains": [11, 8.5, 7, 5, 2.5, 0, -2.5, -5, -7, -8.5] },
+    { "id": "sleep", "name": "Sleep", "gains": [5, 4.5, 3.5, 1.5, 0, -1, -3, -5, -7, -9] },
+    { "id": "spokenWord", "name": "Spoken Word", "gains": [-6.92, -0.94, 0, 1.38, 6.92, 9.22, 9.68, 8.56, 5.08, 0] },
+    { "id": "vocalBooster", "name": "Vocal Booster", "gains": [-3, -6, -6, 3, 7.5, 7.5, 6, 3, 0, -3] },
+    { "id": "trebleBooster", "name": "Treble Booster", "gains": [0, 0, 0, 0, 0, 2.5, 5, 7, 8.5, 11] },
+    { "id": "bassReducer", "name": "Bass Reducer", "gains": [-11, -8.5, -7, -5, -2.5, 0, 0, 0, 0, 0] },
+    { "id": "trebleReducer", "name": "Treble Reducer", "gains": [0, 0, 0, 0, 0, -2.5, -5, -7, -8.5, -11] }
+  ],
+  "corrections": [
+    {
+      "match": "Powerbeats Pro",
+      "source": "AutoEQ · Powerbeats Pro 2 (DHRME)",
+      "filters": [
+        "Filter 1: ON LSC Fc 105 Hz Gain 0.0 dB Q 0.70",
+        "Filter 2: ON PK Fc 9465 Hz Gain 5.8 dB Q 3.34",
+        "Filter 3: ON PK Fc 329 Hz Gain 2.0 dB Q 0.40",
+        "Filter 4: ON PK Fc 2539 Hz Gain -3.3 dB Q 2.64",
+        "Filter 5: ON PK Fc 1146 Hz Gain -2.0 dB Q 0.87",
+        "Filter 6: ON HSC Fc 10000 Hz Gain 2.8 dB Q 0.70",
+        "Filter 7: ON PK Fc 5858 Hz Gain -2.4 dB Q 2.73",
+        "Filter 8: ON PK Fc 4226 Hz Gain 1.9 dB Q 3.69",
+        "Filter 9: ON PK Fc 50 Hz Gain -0.7 dB Q 2.29",
+        "Filter 10: ON PK Fc 85 Hz Gain 0.4 dB Q 1.88"
+      ]
+    }
+  ]
+}

@@ -1,47 +1,29 @@
 import Accelerate
+import BassmentCore
 import CoreAudio
 import Foundation
 
-/// AVAudioUnitEQ takes bandwidth in octaves; the UI uses Q.
-func qToOctaves(_ q: Float) -> Float {
-    min(max(2 / log(2) * asinh(1 / (2 * max(q, 0.1))), 0.05), 5)
+// The filter maths, auto mode and the sleep sounds are in the C core (core/), shared with the Windows app.
+
+extension Band {
+    /// The band as the core takes it. Filter kinds are numbered in the order of FilterKind.allCases.
+    var core: bm_band {
+        bm_band(kind: Int32(FilterKind.allCases.firstIndex(of: kind)!), freq: freq, gain: gain, q: q, on: on ? 1 : 0)
+    }
 }
+
+/// AVAudioUnitEQ takes bandwidth in octaves; the UI uses Q.
+func qToOctaves(_ q: Float) -> Float { bm_q_to_octaves(q) }
 
 /// RBJ cookbook magnitude of one band, in dB. Approximates AVAudioUnitEQ for drawing only.
 func bandDB(_ b: Band, at f: Double, fs: Double) -> Double {
-    guard b.on else { return 0 }
-    let f0 = min(Double(b.freq), fs * 0.45)
-    let A = pow(10, Double(b.gain) / 40)
-    let w0 = 2 * Double.pi * f0 / fs
-    let c = cos(w0), s = sin(w0)
-    let q = b.kind.hasQ ? Double(max(b.q, 0.1)) : 1 / 2.0.squareRoot()
-    let al = s / (2 * q)
-    let sa = 2 * A.squareRoot() * al
-    let (b0, b1, b2, a0, a1, a2): (Double, Double, Double, Double, Double, Double)
-    switch b.kind {
-    case .peak: (b0, b1, b2, a0, a1, a2) = (1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A)
-    case .lowShelf:
-        (b0, b1, b2) = (A * ((A + 1) - (A - 1) * c + sa), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sa))
-        (a0, a1, a2) = ((A + 1) + (A - 1) * c + sa, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sa)
-    case .highShelf:
-        (b0, b1, b2) = (A * ((A + 1) + (A - 1) * c + sa), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sa))
-        (a0, a1, a2) = ((A + 1) - (A - 1) * c + sa, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sa)
-    case .lowPass: (b0, b1, b2, a0, a1, a2) = ((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al)
-    case .highPass: (b0, b1, b2, a0, a1, a2) = ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al)
-    case .bandPass: (b0, b1, b2, a0, a1, a2) = (al, 0, -al, 1 + al, -2 * c, 1 - al)
-    case .notch: (b0, b1, b2, a0, a1, a2) = (1, -2 * c, 1, 1 + al, -2 * c, 1 - al)
-    }
-    let w = 2 * Double.pi * f / fs
-    func mag(_ x0: Double, _ x1: Double, _ x2: Double) -> Double {
-        let re = x0 + x1 * cos(w) + x2 * cos(2 * w)
-        let im = x1 * sin(w) + x2 * sin(2 * w)
-        return re * re + im * im
-    }
-    return 10 * log10(max(mag(b0, b1, b2), 1e-20) / max(mag(a0, a1, a2), 1e-20))
+    var k = b.core
+    return bm_band_db(&k, f, fs)
 }
 
 func responseDB(_ p: Preset, at f: Double, fs: Double) -> Double {
-    Double(p.preamp) + p.bands.reduce(0) { $0 + bandDB($1, at: f, fs: fs) }
+    let bands = p.bands.map { $0.core }
+    return bm_response_db(bands, Int32(bands.count), p.preamp, f, fs)
 }
 
 // MARK: - Real-time helpers (called from the IOProc: no allocation, no locks)
@@ -150,16 +132,9 @@ final class Analyzer {
     /// plus overall level in dBFS. Nil when the signal is near silence.
     func balance(fs: Double) -> (low: Float, high: Float)? {
         let mags = magnitudes(Self.size)
-        let n = Double(Self.size)
-        func band(_ f0: Double, _ f1: Double) -> Float {
-            let b0 = max(1, Int(f0 / fs * n)), b1 = min(mags.count - 1, Int(f1 / fs * n))
-            return b0 <= b1 ? mags[b0...b1].reduce(0, +) : 0
-        }
-        let low = band(30, 150), mid = band(150, 2000), high = band(2000, 12000)
-        let total = low + mid + high
-        // Below roughly -50 dBFS there is no music to judge (pause, silence, fade).
-        guard total > 1e-5 * Float(n * n) / 4, mid > 0 else { return nil }
-        return (10 * log10(max(low, 1e-12) / mid), 10 * log10(max(high, 1e-12) / mid))
+        var low: Float = 0, high: Float = 0
+        guard bm_balance(mags, Int32(mags.count), fs, &low, &high) != 0 else { return nil }
+        return (low, high)
     }
 
     /// dBFS (approx.) at `points` log-spaced frequencies from 20 Hz to 20 kHz.
@@ -185,12 +160,8 @@ final class Analyzer {
 
 /// Negative gain that keeps the curve's highest point at 0 dB, so boosts never clip.
 func autoPreamp(_ bands: [Band]) -> Float {
-    let p = Preset(name: "", bands: bands)
-    var peak = 0.0
-    for i in 0..<120 {
-        peak = max(peak, responseDB(p, at: 20 * pow(1000, Double(i) / 119), fs: 48000))
-    }
-    return Float(-min(peak, 24))
+    let k = bands.map { $0.core }
+    return bm_auto_preamp(k, Int32(k.count))
 }
 
 // MARK: - Auto mode
@@ -204,26 +175,18 @@ struct AutoEQ: Codable {
     var bass: Float = 0       // offsets added to the Bass / Treble sliders
     var treble: Float = 0
 
-    static let limit: Float = 6     // dB, either way
-    static let slew: Float = 0.5    // dB per second
-    static let strength: Float = 0.7
+    static let limit: Float = 6     // dB, either way (BM_AUTO_LIMIT in the core)
 
     mutating func update(low: Float, high: Float, dt: Float) {
-        let x = [low, high]
-        samples += 1
-        let s = short.map { zip($0, x).map { $0 + ($1 - $0) * min(1, dt / 12) } } ?? x
-        // Plain mean of everything heard until it spans ~20 min, then a moving average.
-        let a = max(dt / 1200, 1 / Float(samples))
-        let r = reference.map { zip($0, x).map { $0 + ($1 - $0) * a } } ?? x
-        short = s
-        reference = r
-        let learned = Float(samples) * dt >= 60 // judge nothing before a minute of music
-        func step(_ current: Float, _ dev: Float) -> Float {
-            let target = learned ? min(max(-dev * Self.strength, -Self.limit), Self.limit) : 0
-            let maxStep = Self.slew * dt
-            return current + min(max(target - current, -maxStep), maxStep)
-        }
-        bass = step(bass, s[0] - r[0])
-        treble = step(treble, s[1] - r[1])
+        var a = bm_auto(short_low: short?[0] ?? 0, short_high: short?[1] ?? 0,
+                        reference_low: reference?[0] ?? 0, reference_high: reference?[1] ?? 0,
+                        has_short: short == nil ? 0 : 1, has_reference: reference == nil ? 0 : 1,
+                        samples: Int32(samples), bass: bass, treble: treble)
+        bm_auto_update(&a, low, high, dt)
+        short = [a.short_low, a.short_high]
+        reference = [a.reference_low, a.reference_high]
+        samples = Int(a.samples)
+        bass = a.bass
+        treble = a.treble
     }
 }
