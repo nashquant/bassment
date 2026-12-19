@@ -12,6 +12,11 @@ The Windows app uses NAudio (https://github.com/naudio/NAudio), MIT License, fet
 
 The Windows app's colors are the Catppuccin Mocha and Latte palettes (https://catppuccin.com), MIT License.
 
+The style recognition behind Auto preset (macOS) is the EfficientAT mn10_as model by Florian Schmid, Khaled Koutini and
+Gerhard Widmer (https://github.com/fschmid56/EfficientAT), Copyright (c) 2022 Florian Schmid, MIT License, converted to
+Core ML and stored in 8 bits. Its last layer is ours, trained on the tags of the MTG-Jamendo dataset
+(https://github.com/MTG/mtg-jamendo-dataset). The license text is below.
+
 The voice model behind Vocal Only and No Vocals (macOS) is the Mel-Band RoFormer vocal model by Kimberley Jensen
 (https://huggingface.co/KimberleyJSN/melbandroformer), MIT License, converted to Core ML and stored in 8 bits. Its
 architecture is from "Mel-Band RoFormer for Music Source Separation" (Wang, Lu, Won), as implemented in lucidrains'

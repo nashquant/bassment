@@ -52,6 +52,11 @@ extension Controller {
         if flat { return "Flat plays without EQ" }
         return settings.auto ? "Bass \(dB(auto.bass)) · Treble \(dB(auto.treble))" : "Balances each track automatically"
     }
+    var autoPresetCaption: String {
+        guard settings.autoPreset else { return "Follows the music" }
+        guard settings.enabled else { return "Waiting: Bassment is off" }
+        return picker.style.map { "Sounds like \($0)" } ?? "Listening…"
+    }
     /// Anything the user should act on or know about; nil in the normal states.
     var problem: String? { ["Active", "Off", "Starting", "Flat: same as off"].contains(status) ? nil : status }
 }
@@ -169,6 +174,16 @@ struct AutoToggle: View {
     }
 }
 
+struct AutoPresetToggle: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        SwitchRow(title: "Auto preset", caption: c.autoPresetCaption, isOn: $c.settings.autoPreset)
+            .onChange(of: c.settings.autoPreset) { c.autoPresetToggled() }
+            .help("Recognizes the style of the music and picks the preset. Picking one yourself turns it off.")
+    }
+}
+
 struct ProblemBanner: View {
     let text: String
 
@@ -198,6 +213,8 @@ struct QuickView: View {
             .padding(.horizontal, 14).padding(.vertical, 11)
             Hairline()
             if let p = c.problem { ProblemBanner(text: p) }
+            AutoPresetToggle(c: c).padding(.horizontal, 14).padding(.vertical, 10)
+            Hairline()
             favorites.padding(8)
             Hairline()
             VStack(alignment: .leading, spacing: 6) {
@@ -343,6 +360,7 @@ struct PresetList: View {
         let order = favorites + mine + builtIn
         ScrollView {
             VStack(alignment: .leading, spacing: 1) {
+                AutoPresetToggle(c: c).padding(.horizontal, 8).padding(.top, 10)
                 section("Favorites", favorites)
                 section("My presets", mine)
                 section("Presets", builtIn)

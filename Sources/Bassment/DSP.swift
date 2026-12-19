@@ -76,7 +76,8 @@ func writeOutput(_ outs: UnsafeMutableAudioBufferListPointer, l: UnsafePointer<F
 // MARK: - Spectrum analyzer
 
 final class Analyzer {
-    static let size = 16384        // ring: ~370 ms at 44.1 kHz, used whole for auto mode's balance
+    static let size = 1 << 20      // ring: 23 s at 44.1 kHz, for the style of the music
+    static let balanceSize = 16384 // auto mode's balance uses the latest ~370 ms
     static let displaySize = 4096  // the graph uses the latest ~93 ms
     let ring = UnsafeMutablePointer<Float>.allocate(capacity: size)
     let head = UnsafeMutablePointer<Int>.allocate(capacity: 1)
@@ -104,11 +105,15 @@ final class Analyzer {
 
     func clear() { ring.update(repeating: 0, count: Self.size) }
 
+    /// The latest `n` samples, mono.
+    func latest(_ n: Int) -> [Float] {
+        let h = head.pointee
+        return (0..<n).map { ring[(h - n + $0 + Self.size) & (Self.size - 1)] }
+    }
+
     /// Squared FFT magnitudes (n/2 bins) of the latest `n` samples (4096 or 16384), Hann-windowed.
     private func magnitudes(_ n: Int) -> [Float] {
-        let h = head.pointee
-        var x = [Float](repeating: 0, count: n)
-        for i in 0..<n { x[i] = ring[(h - n + i + Self.size) & (Self.size - 1)] }
+        var x = latest(n)
         vDSP.multiply(x, windows[n]!, result: &x)
         var re = [Float](repeating: 0, count: n / 2)
         var im = [Float](repeating: 0, count: n / 2)
@@ -131,7 +136,7 @@ final class Analyzer {
     /// Low (30–150 Hz) and high (2–12 kHz) energy relative to mid (150 Hz–2 kHz), in dB,
     /// plus overall level in dBFS. Nil when the signal is near silence.
     func balance(fs: Double) -> (low: Float, high: Float)? {
-        let mags = magnitudes(Self.size)
+        let mags = magnitudes(Self.balanceSize)
         var low: Float = 0, high: Float = 0
         guard bm_balance(mags, Int32(mags.count), fs, &low, &high) != 0 else { return nil }
         return (low, high)
