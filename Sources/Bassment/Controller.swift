@@ -97,6 +97,7 @@ final class Controller: ObservableObject {
 
     /// One line for the UI: what is being done for this device.
     var optimization: String {
+        if flat { return "Flat · no EQ" }
         let d = device
         if d.kind == .headphones && d.correctionOn && !d.correction.isEmpty { return "Optimized: \(d.correctionSource)" }
         if d.kind == .headphones { return "Headphones · no correction profile" }
@@ -145,8 +146,12 @@ final class Controller: ObservableObject {
         }
     }
 
+    /// Flat is no EQ at all: sliders, auto mode and device correction are off too.
+    var flat: Bool { settings.style == "flat" }
+
     /// What actually plays: headphone correction + 10-band graphic EQ (preset + Bass/Mid/Treble) + custom bands.
     var effective: Preset {
+        if flat { return Preset(id: Genre.ownerID, name: "Flat") }
         let d = device
         var p: Preset
         var gains = [Float](repeating: 0, count: 10)

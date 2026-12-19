@@ -77,6 +77,7 @@ struct BasicEQ: View {
             row("Mid", $c.settings.mid)
             row("Treble", $c.settings.treble)
         }
+        .disabled(c.flat)
     }
 
     private func row(_ label: String, _ v: Binding<Float>) -> some View {
@@ -182,7 +183,8 @@ struct AutoToggle: View {
             Toggle("Auto", isOn: $c.settings.auto)
                 .onChange(of: c.settings.auto) { c.autoToggled() }
                 .help("Adjusts bass and treble per track toward the balance you usually listen to")
-            Text(c.settings.auto
+                .disabled(c.flat)
+            Text(c.flat ? "Flat plays without EQ. Pick another preset to adjust the sound." : c.settings.auto
                  ? String(format: "Bass %+.1f dB · Treble %+.1f dB", c.auto.bass, c.auto.treble)
                  : "Balances each track automatically")
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()

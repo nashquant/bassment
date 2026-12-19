@@ -274,7 +274,7 @@ public static class SelfTest
                && back.Devices["id"].Kind == OutputKind.headphones, "settings JSON round trip");
         var partial = Settings.Parse("{\"appVolumes\":{\"a\":0.3}}");
         Expect(partial.AppVolumes["a"] == 0.3f && partial.Enabled && !partial.AvoidClipping && partial.Style == "flat"
-               && partial.Favorites.SequenceEqual(new[] { "superBass", "dance2", "club", "rock", "rnb2", "vocalBooster" })
+               && partial.Favorites.SequenceEqual(new[] { "superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalBooster" })
                && partial.Favorites.All(f => Genre.Find(f) != null), "missing settings fields fall back to defaults");
         // A settings.json written by the Mac app loads as is.
         var mac = Settings.Parse("{\"style\":\"custom:3F2504E0-4F89-11D3-9A0C-0305E82C3301\",\"presets\":[{\"id\":\"3F2504E0-4F89-11D3-9A0C-0305E82C3301\","
@@ -284,11 +284,11 @@ public static class SelfTest
         Expect(mac.Presets[0].Bands[0].Kind == FilterKind.lowShelf && mac.Presets[0].Room == Room.mediumHall
                && Controller.CustomId(mac.Presets[0]) == mac.Style, "reads the Mac app's settings.json");
 
-        Expect(Genre.All.Length == 31 && Genre.All.All(g => g.Id != "" && g.Name != "" && (g.Gains != null
+        Expect(Genre.All.Length == 30 && Genre.All.All(g => g.Id != "" && g.Name != "" && (g.Gains != null
                    ? g.Filters == null && g.Gains.Length == Genre.Freqs.Length : g.Filters != null && g.Bands.Count == g.Filters.Length))
                && Genre.Find("flat")!.Gains!.All(v => v == 0) && Genre.Find("bassBooster")!.Gains![0] == 11 && Genre.GraphicQ == 2.87f,
-               "presets.json: 31 presets, each with 10 gains or with filters that all parse");
-        Expect(Genre.All.Count(g => g.Listed) == 16 && new Settings().Favorites.All(f => Genre.Find(f) is { Listed: true })
+               "presets.json: 30 presets, each with 10 gains or with filters that all parse");
+        Expect(Genre.All.Count(g => g.Listed) == 14 && new Settings().Favorites.All(f => Genre.Find(f) is { Listed: true })
                && Genre.Find("trebleBooster") is { Hidden: true }, "hidden presets leave the grid but still resolve");
         Expect(AutoEqFile.Parse("Preamp: -6 dB\r\nFilter 1: ON HPQ Fc 30 Hz Q 0.7\nFilter 2: OFF PK Fc 100 Hz Gain 1 dB Q 1\nFilter 3: ON LS Fc 1e2 Hz Gain -1.5 dB\nFilter 4: ON PK Fc abc Hz Gain 1 dB Q 1")
                is { Count: 2 } two && two[0].Kind == FilterKind.highPass && two[0].Q == 0.7f && two[1].Kind == FilterKind.lowShelf

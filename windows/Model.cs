@@ -85,7 +85,7 @@ public sealed class Settings
     public bool Enabled { get; set; } = true;
     public bool AvoidClipping { get; set; }                 // off: boosts are not compensated
     public string Style { get; set; } = "flat";             // built-in preset id, or "custom:<uuid>"
-    public List<string> Favorites { get; set; } = new() { "superBass", "dance2", "club", "rock", "rnb2", "vocalBooster" };
+    public List<string> Favorites { get; set; } = new() { "superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalBooster" };
     public bool Auto { get; set; }
     public float[]? AutoReference { get; set; }             // learned average balance, see AutoEq
     public int AutoSamples { get; set; }

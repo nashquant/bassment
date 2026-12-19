@@ -96,18 +96,29 @@ func selfTest() -> Bool {
            "settings JSON round trip")
     let partial = try? JSONDecoder().decode(Settings.self, from: Data(#"{"appVolumes":{"a":0.3}}"#.utf8))
     expect(partial?.appVolumes["a"] == 0.3 && partial?.enabled == true && partial?.avoidClipping == false
-           && partial?.style == "flat" && partial?.favorites == ["superBass", "dance2", "club", "rock", "rnb2", "vocalBoost"]
+           && partial?.style == "flat" && partial?.favorites == ["superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalBooster"]
            && partial!.favorites.allSatisfy { Genre.find($0) != nil },
            "missing settings fields fall back to defaults")
 
-    expect(Genre.visible.count == 18 && Set(Genre.visible.map(\.name)).count == 18
+    expect(Genre.visible.count == 15 && Set(Genre.visible.map(\.name)).count == 15
            && Settings().favorites.allSatisfy { id in Genre.visible.contains { $0.id == id } }
            && Genre.find("trebleBooster")?.gains?.last == 11, "hidden presets leave the grid but still resolve")
 
-    expect(Genre.all.count == 31 && Genre.all.allSatisfy { g in
+    expect(Genre.all.count == 30 && Genre.all.allSatisfy { g in
                g.gains.map { $0.count == 10 && g.filters == nil } ?? (g.filters != nil && g.bands.count == g.filters!.count) }
            && Genre.find("club")?.bands.first?.kind == .highPass && Genre.find("noVocals")?.voice == -1.2,
-           "presets.json: 31 presets, each with 10 gains or with filters that all parse")
+           "presets.json: 30 presets, each with 10 gains or with filters that all parse")
+
+    MainActor.assumeIsolated {
+        Controller.passive = true
+        let c = Controller()
+        c.settings.bass = 6; c.settings.mid = 3
+        c.device.kind = .headphones; c.device.correctionOn = true; c.device.correction = [Band(gain: 5)]
+        c.settings.style = "flat"
+        let off = c.effective
+        c.settings.style = "rock"
+        expect(off.bands.isEmpty && off.preamp == 0 && c.effective.bands.count == 11, "Flat applies no EQ: no sliders, no device correction")
+    }
 
     // Gain 0 must give the music back untouched, only later; an error here means the dry path is out of step.
     if let v = try? VoiceStage(gain: 0, centerDB: 0, sampleRate: 48000, maxFrames: 512) {
