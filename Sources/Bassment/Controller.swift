@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct AppRow: Identifiable {
     let bundle: String
     let name: String
+    let icon: NSImage
     var id: String { bundle }
 }
 
@@ -41,6 +42,7 @@ final class Controller: ObservableObject {
     private var rebuilding = false
     private var saveItem: DispatchWorkItem?
     private var windows: [UUID: NSWindow] = [:]
+    private var appInfo: [String: AppRow] = [:]
     private var timer: Timer?
     private let debug = ProcessInfo.processInfo.environment["BASSMENT_DEBUG"] != nil
     /// UI snapshots (--snapshot): no audio capture, no settings writes.
@@ -101,7 +103,7 @@ final class Controller: ObservableObject {
         let d = device
         if d.kind == .headphones && d.correctionOn && !d.correction.isEmpty { return "Optimized: \(d.correctionSource)" }
         if d.kind == .headphones { return "Headphones · no correction profile" }
-        return "Speakers · no correction profile"
+        return "Speakers"
     }
 
     func importCorrection() {
@@ -189,7 +191,7 @@ final class Controller: ObservableObject {
             p.name += " copy"
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.gains.map(graphicBands) ?? g.bands, voice: g.voice)
+            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.curve, voice: g.voice)
         }
         settings.presets.append(p)
         selectStyle("custom:\(p.id.uuidString)")
@@ -223,9 +225,23 @@ final class Controller: ObservableObject {
         var seen = Set<String>()
         return processes.filter { $0.playing || settings.appVolumes[$0.bundle] != nil }.compactMap { p in
             guard seen.insert(p.bundle).inserted else { return nil }
-            let name = NSRunningApplication(processIdentifier: p.pid)?.localizedName ?? p.bundle
-            return AppRow(bundle: p.bundle, name: name)
+            return appInfo[p.bundle] ?? makeRow(p)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Browsers play from a helper process inside their app: show the app's own name and icon.
+    private func makeRow(_ p: AppProcess) -> AppRow {
+        let app = NSRunningApplication(processIdentifier: p.pid) // nil for most helpers
+        var name = app?.localizedName ?? p.bundle, icon = app?.icon
+        var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        if proc_pidpath(p.pid, &buf, UInt32(buf.count)) > 0, case let path = String(cString: buf), let end = path.range(of: ".app/") {
+            let outer = String(path[..<end.upperBound].dropLast())
+            name = (FileManager.default.displayName(atPath: outer) as NSString).deletingPathExtension
+            icon = NSWorkspace.shared.icon(forFile: outer)
+        }
+        let row = AppRow(bundle: p.bundle, name: name, icon: icon ?? NSWorkspace.shared.icon(for: .applicationBundle))
+        appInfo[p.bundle] = row
+        return row
     }
 
     func volume(_ bundle: String) -> Binding<Float> {

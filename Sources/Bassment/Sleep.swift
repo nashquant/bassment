@@ -16,6 +16,17 @@ enum SleepSound: String, CaseIterable, Identifiable {
         case .lofi: "Lo-fi"
         }
     }
+    var symbol: String {
+        switch self {
+        case .pink: "waveform"
+        case .brown: "waveform.path"
+        case .rain: "cloud.rain"
+        case .ocean: "water.waves"
+        case .breathe: "wind"
+        case .ambient432: "tuningfork"
+        case .lofi: "music.note"
+        }
+    }
 }
 
 /// Procedural sleep sounds, all made from noise and oscillators (no audio files). The generators are in

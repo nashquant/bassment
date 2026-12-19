@@ -4,8 +4,8 @@ System-wide EQ for macOS and Windows. No driver: on macOS it uses Core Audio pro
 on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
 - 10-band graphic EQ with one-click presets (Super Bass, Soul, Dance, Club, Hip-Hop, Rock, Jazz, …).
-- Bass / Mid / Treble sliders (±24 dB) on top of any preset except Flat, which plays with no EQ at all
-  (no sliders, no auto mode, no headphone correction).
+- Bass / Mid / Treble controls (±24 dB; double-click resets) on top of any preset except Flat, which plays with no
+  EQ at all (no tone controls, no auto mode, no headphone correction).
 - Preset and sliders are global; each output device (soundbar, headphones, …) is detected and gets its own correction automatically.
 - AutoEQ headphone correction, on automatically when a profile exists (Powerbeats Pro 2 built in; import any `ParametricEQ.txt`).
 - No Vocals removes the singer (macOS only; not perfect on every song). It uses Apple's voice isolation, which delays
@@ -25,6 +25,7 @@ IOProc ─► voice removal (No Vocals only) ─► AVAudioEngine (manual render
 ./scripts/install.sh                # builds, installs to /Applications and restarts it
 swift scripts/icon.swift            # redraws Resources/ (app and menu bar icons)
 .build/release/Bassment --selftest
+.build/release/Bassment --snapshot /path/prefix   # PNGs of the windows in every state, without touching audio
 ```
 
 Debug: `open --env BASSMENT_DEBUG=1 --stderr /path/log build/Bassment.app` logs taps and signal peak.

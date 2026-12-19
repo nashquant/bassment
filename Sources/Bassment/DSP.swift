@@ -149,7 +149,11 @@ final class Analyzer {
             let b0 = max(1, Int(f0 / fs * Double(n)))
             let b1 = min(n / 2 - 1, max(b0, Int(f1 / fs * Double(n))))
             guard b0 <= b1 else { continue }
-            let m = mags[b0...b1].max() ?? 0
+            var m = mags[b0...b1].max() ?? 0
+            if b0 == b1, b0 + 1 < n / 2 { // bass: several points per FFT bin; interpolate or the graph shows steps
+                let t = Float(min(max(f0 / fs * Double(n) - Double(b0), 0), 1))
+                m = mags[b0] * (1 - t) + mags[b0 + 1] * t
+            }
             out[p] = 10 * log10(max(m, 1e-12)) - ref
         }
         if smooth.count != points { smooth = out }
