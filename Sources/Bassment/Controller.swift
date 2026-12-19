@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AVFoundation
 import CoreAudio
@@ -32,6 +33,10 @@ final class Controller: ObservableObject {
     @Published private(set) var sampleRate: Double = 48000
     @Published private(set) var auto = AutoEQ()
     private var ticks = 0
+    @Published private(set) var picker = StylePicker()
+    private var styleModel: StyleModel?
+    private var listening = false
+    private var styleTicks = 0
     /// The process list costs a round of HAL queries; only refresh it when something uses it.
     var windowOpen = false { didSet { if windowOpen { processes = AppProcess.all() } } }
 
@@ -173,7 +178,13 @@ final class Controller: ObservableObject {
         return p
     }
 
+    /// The user picks a preset: from here on the app stops picking.
     func selectStyle(_ id: String) {
+        settings.autoPreset = false
+        use(id)
+    }
+
+    private func use(_ id: String) {
         guard id != settings.style else { return }
         let before = effective, wasFlat = flat
         settings.style = id
@@ -492,8 +503,43 @@ final class Controller: ObservableObject {
         }
     }
 
+    func autoPresetToggled() {
+        picker = StylePicker()
+        // Flat has no audio path to listen to, and a voice preset is not a style: start from an ordinary one.
+        if settings.autoPreset, flat || effective.voice != nil { use("dance2") }
+    }
+
+    /// Every other tick (4 s), names the style of the last 10 s off the main thread and switches when it clearly changed.
+    private func runStyle() {
+        styleTicks += 1
+        guard settings.autoPreset, styleTicks % 2 == 0, !listening, pipeline != nil else { return }
+        let fs = sampleRate, sound = analyzer.latest(Int(fs * StyleModel.seconds))
+        // Quiet in the older half: a song just started. Wait until it fills more than half of the window.
+        func level(_ x: ArraySlice<Float>) -> Float { vDSP.rootMeanSquare(x) }
+        guard level(sound[(sound.count * 3 / 4)...]) > 1e-4 else { picker.hear(nil); return }
+        guard level(sound[(sound.count * 3 / 8)..<(sound.count / 2)]) > 1e-4 else { return }
+        listening = true
+        Task {
+            defer { listening = false }
+            do {
+                let model = try styleModel ?? StyleModel()
+                styleModel = model
+                let p = try await Task.detached { try model.styles(in: sound, fs: fs) }.value
+                guard settings.autoPreset else { return }
+                picker.hear(p)
+                if debug { NSLog("Bassment: style %@ -> %@", picker.style ?? "not music", picker.preset ?? "-") }
+                if let id = picker.preset { use(id) }
+            } catch {
+                NSLog("Bassment: %@", "\(error)")
+                settings.autoPreset = false
+                status = "Auto preset could not start"
+            }
+        }
+    }
+
     private func tick() {
         runAuto()
+        runStyle()
         runSleepTimer()
         if windowOpen || !settings.appVolumes.isEmpty { processes = AppProcess.all() }
         if debug {

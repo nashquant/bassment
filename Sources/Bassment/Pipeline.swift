@@ -40,7 +40,7 @@ final class Pipeline {
     private var lastRoom: Room?
     private let gains = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
     private let engine = AVAudioEngine()
-    private let eq = AVAudioUnitEQ(numberOfBands: maxBands)
+    private let eq = EQStage()
     private let reverb = AVAudioUnitReverb()
     private var voice: VoiceStage?
     var lateVoice: Int { voice?.missed.load(ordering: .relaxed) ?? 0 } // frames played without their split
@@ -182,8 +182,8 @@ final class Pipeline {
         guard engine.inputNode.setManualRenderingInputPCMFormat(fmt, inputBlock: { _ in inPtr }) else {
             throw CAError(what: "engine input", code: 0)
         }
-        let chain: [AVAudioNode] = [eq] + plugins.map(\.unit) + [reverb, limiter]
-        var prev: AVAudioNode = engine.inputNode
+        let chain: [AVAudioNode] = plugins.map(\.unit) + [reverb, limiter]
+        var prev = eq.connect(in: engine, format: fmt)
         for node in chain {
             engine.attach(node)
             engine.connect(prev, to: node, format: fmt)
@@ -231,17 +231,7 @@ final class Pipeline {
     // MARK: Live
 
     func apply(_ p: Preset) {
-        eq.globalGain = p.preamp
-        for i in 0..<maxBands {
-            let band = eq.bands[i]
-            guard i < p.bands.count else { band.bypass = true; continue }
-            let b = p.bands[i]
-            band.filterType = b.kind.av
-            band.frequency = min(max(b.freq, 10), Float(sampleRate * 0.45))
-            band.gain = b.kind.hasGain ? b.gain : 0
-            band.bandwidth = qToOctaves(b.q)
-            band.bypass = !b.on
-        }
+        eq.play(p)
         if p.room != lastRoom {
             lastRoom = p.room
             if let r = p.room.preset { reverb.loadFactoryPreset(r) }
@@ -275,6 +265,7 @@ final class Pipeline {
             self.procID = nil
         }
         voice?.stop()
+        eq.stop()
         if engine.isRunning { engine.stop() }
         if aggregate != 0 {
             AudioHardwareDestroyAggregateDevice(aggregate)

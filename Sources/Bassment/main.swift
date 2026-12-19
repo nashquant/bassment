@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreAudio
 import Foundation
 import SwiftUI
@@ -156,6 +157,55 @@ func selfTest() -> Bool {
         c.settings.style = "rock"
         expect(off.bands.isEmpty && off.preamp == 0 && c.effective.bands.count == 11, "Flat applies no EQ: no sliders, no device correction")
     }
+
+    // Two presets with other filters, tones through the real EQ units: the change must not click and must end on the new preset.
+    func tones(from a: Preset, to b: Preset) -> [Float] {
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!, n = 441
+        let engine = AVAudioEngine(), eq = EQStage(threaded: false)
+        let src = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 441)!, dst = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 441)!
+        src.frameLength = 441; dst.frameLength = 441
+        var t = 0, y: [Float] = [], err: OSStatus = 0
+        try! engine.enableManualRenderingMode(.realtime, format: fmt, maximumFrameCount: 441)
+        _ = engine.inputNode.setManualRenderingInputPCMFormat(fmt) { _ in UnsafePointer(src.audioBufferList) }
+        engine.connect(eq.connect(in: engine, format: fmt), to: engine.mainMixerNode, format: fmt)
+        engine.prepare()
+        eq.play(a)
+        try! engine.start()
+        for block in 0..<300 {
+            if block == 150 { eq.play(b) }
+            for i in 0..<n {
+                let s = Double(t + i) / 44100 * 2 * .pi, x = Float(0.1 * sin(s * 55) + 0.05 * sin(s * 220))
+                src.floatChannelData![0][i] = x; src.floatChannelData![1][i] = x
+            }
+            t += n
+            _ = engine.manualRenderingBlock(441, dst.mutableAudioBufferList, &err)
+            eq.tick()
+            y += UnsafeBufferPointer(start: dst.floatChannelData![0], count: n)
+        }
+        return y
+    }
+    func curve(_ id: String) -> Preset { let g = Genre.find(id)!; return Preset(name: "", preamp: g.preamp ?? 0, bands: g.curve) }
+    let change = tones(from: curve("rnb"), to: curve("superBass")), plain = tones(from: curve("superBass"), to: curve("superBass"))
+    let sharp = zip(zip(change, change.dropFirst()), zip(change.dropFirst(2), change.dropFirst(3))).map { abs($1.1 - 3 * $1.0 + 3 * $0.1 - $0.0) }
+    expect(sharp[44100...].max()! < 1e-3 && zip(change, plain).suffix(22050).allSatisfy { abs($0 - $1) < 1e-3 },
+           "changing presets does not click and ends on the new one")
+
+    let quiet = [Float](repeating: 0, count: StyleModel.styles.count)
+    func reading(_ s: [String: Float]) -> [Float] { zip(quiet, StyleModel.styles).map { s[$1.name] ?? $0 } }
+    expect(StyleModel.styles.allSatisfy { s in Genre.visible.contains { $0.id == s.preset } }, "every style has a preset that is in the list")
+    let hum = (0..<441000).map { sinf(Float($0 % 44100) / 44100 * 2 * .pi * 50) * 0.1 }
+    expect((try? StyleModel().styles(in: hum, fs: 44100)) == .some(nil), "style model loads and does not take a hum for music")
+    var picker = StylePicker()
+    picker.hear(nil)
+    expect(picker.preset == nil, "auto preset: no music, no choice")
+    picker.hear(reading(["Rock": 0.5, "Metal": 0.2, "Jazz": 0.3]))
+    expect(picker.preset == "rock" && picker.style == "Rock", "auto preset: first music picks at once")
+    picker.hear(reading(["House": 0.9]))
+    expect(picker.preset == "rock", "auto preset: one odd reading changes nothing")
+    for _ in 0..<3 { picker.hear(reading(["House": 0.9])) }
+    expect(picker.preset == "club" && picker.style == "House", "auto preset: a new style takes over")
+    picker.hear(nil)
+    expect(picker.preset == "club", "auto preset: a pause keeps the preset")
 
     // A fake network that calls everything voice: "only voice" gives the music back, later; "no voice" gives silence.
     for (level, fs) in [(Float(1), 44100.0), (-1, 44100), (1, 48000)] {

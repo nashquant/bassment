@@ -133,6 +133,7 @@ struct Settings: Codable {
     var style = "flat"                    // built-in preset id, or "custom:<uuid>"
     var favorites = ["superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalOnly"] // shown in the menu bar
     var auto = false
+    var autoPreset = false                // the app picks the preset that fits the music, see StylePicker
     var autoReference: [Float]?           // learned average balance, see AutoEQ
     var autoSamples = 0
     var bass: Float = 0
@@ -155,6 +156,7 @@ struct Settings: Codable {
         style = try c.decodeIfPresent(String.self, forKey: .style) ?? "flat"
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? Settings().favorites
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
+        autoPreset = try c.decodeIfPresent(Bool.self, forKey: .autoPreset) ?? false
         autoReference = try c.decodeIfPresent([Float].self, forKey: .autoReference)
         autoSamples = try c.decodeIfPresent(Int.self, forKey: .autoSamples) ?? 0
         bass = try c.decodeIfPresent(Float.self, forKey: .bass) ?? 0
