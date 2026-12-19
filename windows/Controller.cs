@@ -96,6 +96,7 @@ public sealed class Controller : IMMNotificationClient
     {
         get
         {
+            if (Flat) return "Flat · no EQ";
             var d = Device;
             if (d.Kind == OutputKind.headphones && d.CorrectionOn && d.Correction.Count > 0) return $"Optimized: {d.CorrectionSource}";
             return d.Kind == OutputKind.headphones ? "Headphones · no correction profile" : "Speakers · no correction profile";
@@ -148,11 +149,15 @@ public sealed class Controller : IMMNotificationClient
 
     public void ToggleFavorite(string id) => Change(s => { if (!s.Favorites.Remove(id)) s.Favorites.Add(id); });
 
+    /// Flat is no EQ at all: sliders, auto mode and device correction are off too.
+    public bool Flat => S.Style == "flat";
+
     /// What actually plays: headphone correction + 10-band graphic EQ (preset + Bass/Mid/Treble) + custom bands.
     public Preset Effective
     {
         get
         {
+            if (Flat) return new Preset { Name = "Flat" };
             var d = Device;
             Preset p;
             var gains = new float[10];

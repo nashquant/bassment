@@ -311,11 +311,12 @@ public sealed class MainWindow : Window
             volumeText.Text = c.Volume is { } v ? $"{Math.Round(v * 100)}%" : "—";
 
             RefreshPresets();
+            bass.IsEnabled = mid.IsEnabled = treble.IsEnabled = auto.IsEnabled = !c.Flat;
             bass.Value = s.Bass; mid.Value = s.Mid; treble.Value = s.Treble;
             bassText.Text = $"{s.Bass:+0.0;-0.0} dB"; midText.Text = $"{s.Mid:+0.0;-0.0} dB"; trebleText.Text = $"{s.Treble:+0.0;-0.0} dB";
             avoid.IsChecked = s.AvoidClipping;
             auto.IsChecked = s.Auto;
-            autoText.Text = s.Auto ? $"Bass {c.Auto.Bass:+0.0;-0.0} dB · Treble {c.Auto.Treble:+0.0;-0.0} dB" : "Balances each track automatically";
+            autoText.Text = c.Flat ? "Flat plays without EQ. Pick another preset to adjust the sound." : s.Auto ? $"Bass {c.Auto.Bass:+0.0;-0.0} dB · Treble {c.Auto.Treble:+0.0;-0.0} dB" : "Balances each track automatically";
 
             Select(sleepSound, t => (string)t == s.SleepSound);
             Select(sleepTimer, t => (int)t == s.SleepMinutes);

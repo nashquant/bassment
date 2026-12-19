@@ -20,8 +20,9 @@ final class VoiceStage {
     private let b0: Float, b1: Float, b2: Float, a2: Float
     private var z1: Float = 0, z2: Float = 0
 
-    /// gain: isolated voice added to the music; -1 removes it, 1 doubles it.
-    init(gain: Float, centerDB: Float? = nil, sampleRate: Double, maxFrames: Int) throws {
+    /// gain: isolated voice added to the music; -1 removes it. Do not boost with it: the isolation loses the singer for
+    /// moments under a strong beat, and a large boost turns each loss into an audible cut.
+    init(gain: Float, centerDB: Float = -20, sampleRate: Double, maxFrames: Int) throws {
         self.gain = gain
         self.maxFrames = maxFrames
         unit = try AUAudioUnit(componentDescription: AudioComponentDescription(
@@ -61,8 +62,7 @@ final class VoiceStage {
             return noErr
         }
         stamp.mFlags = .sampleTimeValid
-        let db = centerDB ?? (gain < 0 ? -20 : 2)
-        let A = powf(10, db / 40), w = 2 * Float.pi * 1100 / Float(sampleRate), al = sinf(w) / (2 * 0.4), a0 = 1 + al / A
+        let A = powf(10, centerDB / 40), w = 2 * Float.pi * 1100 / Float(sampleRate), al = sinf(w) / (2 * 0.4), a0 = 1 + al / A
         b0 = (1 + al * A) / a0; b1 = -2 * cosf(w) / a0; b2 = (1 - al * A) / a0; a2 = (1 - al / A) / a0 // a1 = b1
         // The first renders load the neural net and can overrun: do them here, on silence, not on the IO thread.
         let silence = UnsafeMutablePointer<Float>.allocate(capacity: maxFrames * 2)
