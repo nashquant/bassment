@@ -284,10 +284,10 @@ public static class SelfTest
         Expect(mac.Presets[0].Bands[0].Kind == FilterKind.lowShelf && mac.Presets[0].Room == Room.mediumHall
                && Controller.CustomId(mac.Presets[0]) == mac.Style, "reads the Mac app's settings.json");
 
-        Expect(Genre.All.Length == 30 && Genre.All.All(g => g.Id != "" && g.Name != "" && (g.Gains != null
+        Expect(Genre.All.Length == 31 && Genre.All.All(g => g.Id != "" && g.Name != "" && (g.Gains != null
                    ? g.Filters == null && g.Gains.Length == Genre.Freqs.Length : g.Filters != null && g.Bands.Count == g.Filters.Length))
                && Genre.Find("flat")!.Gains!.All(v => v == 0) && Genre.Find("bassBooster")!.Gains![0] == 11 && Genre.GraphicQ == 2.87f,
-               "presets.json: 30 presets, each with 10 gains or with filters that all parse");
+               "presets.json: 31 presets, each with 10 gains or with filters that all parse");
         Expect(Genre.All.Count(g => g.Listed) == 14 && new Settings().Favorites.All(f => Genre.Find(f) is { Listed: true })
                && Genre.Find("trebleBooster") is { Hidden: true }, "hidden presets leave the grid but still resolve");
         Expect(AutoEqFile.Parse("Preamp: -6 dB\r\nFilter 1: ON HPQ Fc 30 Hz Q 0.7\nFilter 2: OFF PK Fc 100 Hz Gain 1 dB Q 1\nFilter 3: ON LS Fc 1e2 Hz Gain -1.5 dB\nFilter 4: ON PK Fc abc Hz Gain 1 dB Q 1")

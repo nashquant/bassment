@@ -98,7 +98,7 @@ struct Header: View {
                 .toggleStyle(.switch)
                 .onChange(of: c.settings.enabled) { c.rebuild() }
             Spacer()
-            Text(c.status).font(.caption).foregroundStyle(c.status == "Active" ? Color.secondary : Color.orange)
+            Text(c.status).font(.caption).foregroundStyle(c.status == "Active" || c.flat ? Color.secondary : Color.orange)
         }
     }
 }
@@ -379,6 +379,7 @@ struct MainView: View {
             if c.appRows.isEmpty {
                 Text("No app is playing right now.").font(.caption).foregroundStyle(.secondary)
             }
+            if c.flat { Text("Flat plays every app at its own volume.").font(.caption).foregroundStyle(.secondary) }
             ForEach(c.appRows) { row in
                 HStack {
                     Text(row.name).lineLimit(1).frame(width: 150, alignment: .leading)
@@ -392,6 +393,7 @@ struct MainView: View {
                         .help("Back to normal volume")
                 }
             }
+            .disabled(c.flat)
         }
     }
 }
