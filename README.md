@@ -3,16 +3,18 @@
 System-wide EQ for macOS and Windows. No driver: on macOS it uses Core Audio process taps (macOS 14.2+);
 on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
-- 10-band graphic EQ with one-click presets (Bass Booster, Hip-Hop, Electronic, Funk, Jazz, …).
+- 10-band graphic EQ with one-click presets (Super Bass, Dance, Club, Hip-Hop, Electronic, Rock, Jazz, …).
 - Bass / Mid / Treble sliders (±24 dB) on top of any preset.
 - Preset and sliders are global; each output device (soundbar, headphones, …) is detected and gets its own correction automatically.
 - AutoEQ headphone correction, on automatically when a profile exists (Powerbeats Pro 2 built in; import any `ParametricEQ.txt`).
+- Vocal Booster raises the singer, No Vocals removes them (macOS only; not perfect on every song). They use Apple's voice
+  isolation, which delays the sound by about 130 ms: lips can look out of sync in videos.
 - Advanced: editable parametric presets, simulated rooms (reverb), Audio Unit plugins, per-app volume.
 - A peak limiter at the end of the chain. "Avoid clipping" (off by default) lowers the volume by the largest boost.
 
 ```
 apps ─► taps (global + one per app with custom volume) ─► aggregate device ─► IOProc
-IOProc ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
+IOProc ─► voice up or down (two presets only) ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
 ```
 
 ## Use
@@ -101,6 +103,7 @@ What differs from the Mac app:
 - An app set to a specific output device (not "Default") bypasses the EQ.
 - If Bassment is killed, a small watchdog process puts the real output back as the Windows default.
 - App volume uses Windows' own per-app volume on the pass-through device, keyed by process name.
+- No Vocal Booster or No Vocals: Windows has no built-in voice isolation.
 - No Audio Unit plugins. Rooms use a built-in Freeverb, not Apple's reverb, so they sound different.
 - The EQ uses the RBJ filters the graph draws, so the curve shown is the curve applied.
 

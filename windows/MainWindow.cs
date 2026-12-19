@@ -347,7 +347,7 @@ public sealed class MainWindow : Window
 
     void RefreshPresets()
     {
-        var items = Genre.All.Select(g => (id: g.Id, name: g.Name))
+        var items = Genre.All.Where(g => g.Listed).Select(g => (id: g.Id, name: g.Name))
             .Concat(c.S.Presets.Select(p => (id: Controller.CustomId(p), name: p.Name))).ToList();
         string key = string.Join("|", items.Select(i => i.id + i.name + c.S.Favorites.Contains(i.id)));
         if (key != presetKey)

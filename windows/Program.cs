@@ -218,7 +218,7 @@ public static class SelfTest
         Expect(Math.Abs(Curve.ResponseDb(shelf, 20, 48000) - 3) < 0.3, "low shelf +6 with -3 preamp = +3 dB at 20 Hz");
         Expect(Math.Abs(Curve.ResponseDb(shelf, 10000, 48000) + 3) < 0.1, "low shelf leaves 10 kHz alone");
 
-        var boost = new Preset { Bands = Genre.GraphicBands(Genre.Find("bassBooster")!.Gains) };
+        var boost = new Preset { Bands = Genre.GraphicBands(Genre.Find("bassBooster")!.Gains!) };
         double at32 = Curve.ResponseDb(boost, 32, 48000), at4k = Curve.ResponseDb(boost, 4000, 48000);
         Expect(at32 > 10.5 && at32 < 13 && Math.Abs(at4k) < 0.5, "Bass Booster: ~+11 dB at 32 Hz, flat at 4 kHz");
         Expect(Genre.BasicOffsets(5, 1, -2).SequenceEqual(new float[] { 5, 5, 5, 1, 1, 1, 1, -2, -2, -2 }), "Bass/Mid/Treble map 3/4/3 bands");
@@ -274,7 +274,7 @@ public static class SelfTest
                && back.Devices["id"].Kind == OutputKind.headphones, "settings JSON round trip");
         var partial = Settings.Parse("{\"appVolumes\":{\"a\":0.3}}");
         Expect(partial.AppVolumes["a"] == 0.3f && partial.Enabled && !partial.AvoidClipping && partial.Style == "flat"
-               && partial.Favorites.SequenceEqual(new[] { "bassBooster", "dance", "rock", "rnb", "vocalBooster" })
+               && partial.Favorites.SequenceEqual(new[] { "superBass", "dance2", "club", "rock", "rnb2", "vocalBooster" })
                && partial.Favorites.All(f => Genre.Find(f) != null), "missing settings fields fall back to defaults");
         // A settings.json written by the Mac app loads as is.
         var mac = Settings.Parse("{\"style\":\"custom:3F2504E0-4F89-11D3-9A0C-0305E82C3301\",\"presets\":[{\"id\":\"3F2504E0-4F89-11D3-9A0C-0305E82C3301\","
@@ -284,9 +284,12 @@ public static class SelfTest
         Expect(mac.Presets[0].Bands[0].Kind == FilterKind.lowShelf && mac.Presets[0].Room == Room.mediumHall
                && Controller.CustomId(mac.Presets[0]) == mac.Style, "reads the Mac app's settings.json");
 
-        Expect(Genre.All.Length == 25 && Genre.All.All(g => g.Gains.Length == Genre.Freqs.Length && g.Id != "" && g.Name != "")
-               && Genre.Find("flat")!.Gains.All(v => v == 0) && Genre.Find("bassBooster")!.Gains[0] == 11 && Genre.GraphicQ == 2.87f,
-               "presets.json: 25 presets on the 10 graphic bands");
+        Expect(Genre.All.Length == 31 && Genre.All.All(g => g.Id != "" && g.Name != "" && (g.Gains != null
+                   ? g.Filters == null && g.Gains.Length == Genre.Freqs.Length : g.Filters != null && g.Bands.Count == g.Filters.Length))
+               && Genre.Find("flat")!.Gains!.All(v => v == 0) && Genre.Find("bassBooster")!.Gains![0] == 11 && Genre.GraphicQ == 2.87f,
+               "presets.json: 31 presets, each with 10 gains or with filters that all parse");
+        Expect(Genre.All.Count(g => g.Listed) == 16 && new Settings().Favorites.All(f => Genre.Find(f) is { Listed: true })
+               && Genre.Find("trebleBooster") is { Hidden: true }, "hidden presets leave the grid but still resolve");
         Expect(AutoEqFile.Parse("Preamp: -6 dB\r\nFilter 1: ON HPQ Fc 30 Hz Q 0.7\nFilter 2: OFF PK Fc 100 Hz Gain 1 dB Q 1\nFilter 3: ON LS Fc 1e2 Hz Gain -1.5 dB\nFilter 4: ON PK Fc abc Hz Gain 1 dB Q 1")
                is { Count: 2 } two && two[0].Kind == FilterKind.highPass && two[0].Q == 0.7f && two[1].Kind == FilterKind.lowShelf
                && two[1].Freq == 100 && two[1].Gain == -1.5f && two[1].Q == 0.71f, "AutoEQ parser skips what it cannot use");

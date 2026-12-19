@@ -160,14 +160,14 @@ public sealed class Controller : IMMNotificationClient
             else
             {
                 var g = Genre.Find(S.Style) ?? Genre.All[0];
-                p = new Preset { Name = g.Name };
-                gains = (float[])g.Gains.Clone();
+                p = new Preset { Name = g.Name, Preamp = g.Preamp, Bands = g.Bands };
+                if (g.Gains != null) gains = (float[])g.Gains.Clone();
             }
             var offsets = Genre.BasicOffsets(S.Bass + (S.Auto ? Auto.Bass : 0), S.Mid, S.Treble + (S.Auto ? Auto.Treble : 0));
             for (int k = 0; k < 10; k++) gains[k] += offsets[k];
             var correction = d.Kind == OutputKind.headphones && d.CorrectionOn ? d.Correction : new List<Band>();
             p.Bands = correction.Concat(Genre.GraphicBands(gains)).Concat(p.Bands.Where(b => b.On)).Take(Curve.MaxBands).ToList();
-            if (S.AvoidClipping) p.Preamp += Curve.AutoPreamp(p.Bands);
+            if (S.AvoidClipping) p.Preamp = Math.Min(p.Preamp, 0) + Curve.AutoPreamp(p.Bands);
             return p;
         }
     }
@@ -191,7 +191,7 @@ public sealed class Controller : IMMNotificationClient
         else
         {
             var g = Genre.Find(S.Style) ?? Genre.All[0];
-            p = new Preset { Name = $"My {g.Name}", Bands = Genre.GraphicBands(g.Gains) };
+            p = new Preset { Name = $"My {g.Name}", Preamp = g.Preamp, Bands = g.Gains != null ? Genre.GraphicBands(g.Gains) : g.Bands };
         }
         Change(s => { s.Presets.Add(p); s.Style = CustomId(p); });
     }

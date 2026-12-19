@@ -42,6 +42,7 @@ final class Pipeline {
     private let engine = AVAudioEngine()
     private let eq = AVAudioUnitEQ(numberOfBands: maxBands)
     private let reverb = AVAudioUnitReverb()
+    private var voice: VoiceStage?
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
         componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
@@ -63,6 +64,7 @@ final class Pipeline {
             }.value
             await p.loadPlugins(preset.plugins)
             try await Task.detached {
+                p.loadVoice(preset.voice)
                 try p.startEngine(preset: preset)
                 try p.startIO(analyzer: analyzer)
             }.value
@@ -160,6 +162,11 @@ final class Pipeline {
         }
     }
 
+    private func loadVoice(_ gain: Float?) {
+        guard let gain else { return }
+        do { voice = try VoiceStage(gain: gain, sampleRate: sampleRate, maxFrames: Self.maxFrames) } catch { failedPlugins.append("Voice isolation") }
+    }
+
     private func startEngine(preset: Preset) throws {
         guard let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
             throw CAError(what: "audio format", code: 0)
@@ -177,14 +184,14 @@ final class Pipeline {
             prev = node
         }
         engine.connect(prev, to: engine.mainMixerNode, format: fmt)
+        engine.prepare() // before apply: preparing resets the reverb to its default, whatever room was loaded
         apply(preset)
-        engine.prepare()
         try engine.start()
     }
 
     private func startIO(analyzer: Analyzer) throws {
         let render = engine.manualRenderingBlock
-        let tapCount = taps.count, gains = self.gains, inB = inBuf, outB = outBuf
+        let tapCount = taps.count, gains = self.gains, inB = inBuf, outB = outBuf, voice = self.voice
         let ring = analyzer.ring, head = analyzer.head, maxFrames = Self.maxFrames
         let L = inB[0].mData!.assumingMemoryBound(to: Float.self)
         let R = inB[1].mData!.assumingMemoryBound(to: Float.self)
@@ -197,6 +204,9 @@ final class Pipeline {
 
             let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
             mixTaps(ins, count: tapCount, gains: gains, frames: frames, l: L, r: R)
+            // The analyzer sees the music before voice and EQ: the graph shows the source, auto mode judges the source.
+            Analyzer.write(ring: ring, head: head, l: L, r: R, frames: frames)
+            voice?.process(l: L, r: R, frames: frames)
             let bytes = UInt32(frames * 4)
             for i in 0..<2 {
                 inB[i].mDataByteSize = bytes
@@ -208,8 +218,6 @@ final class Pipeline {
             let l = ok ? UnsafePointer(outB[0].mData!.assumingMemoryBound(to: Float.self)) : UnsafePointer(L)
             let r = ok ? UnsafePointer(outB[1].mData!.assumingMemoryBound(to: Float.self)) : UnsafePointer(R)
             writeOutput(outs, l: l, r: r, frames: frames)
-            // The analyzer sees the music before EQ: the graph shows the source, auto mode judges the source.
-            Analyzer.write(ring: ring, head: head, l: L, r: R, frames: frames)
         }, "create IOProc")
         try CA.check(AudioDeviceStart(aggregate, procID), "start audio")
     }
