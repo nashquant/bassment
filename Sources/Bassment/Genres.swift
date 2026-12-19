@@ -50,10 +50,18 @@ func basicOffsets(bass: Float, mid: Float, treble: Float) -> [Float] {
 struct Genre: Identifiable, Decodable {
     let id: String
     let name: String
-    let gains: [Float]
+    let gains: [Float]?      // on the graphic EQ
+    let filters: [String]?   // AutoEQ lines, for curves the graphic EQ cannot draw
+    let preamp: Float?
+    let voice: Float?        // see Preset.voice
+    let hidden: Bool? // true: left out of the preset grid, still works for whoever saved it
 
     /// Owner ID for the pipeline when a built-in preset (which has no plugins) is active.
     static let ownerID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+
+    static var visible: [Genre] { all.filter { $0.hidden != true } }
+
+    var bands: [Band] { filters.map { parseAutoEQ($0.joined(separator: "\n")) } ?? [] }
 
     static func find(_ id: String) -> Genre? { all.first { $0.id == id } }
 

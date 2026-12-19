@@ -154,23 +154,24 @@ final class Controller: ObservableObject {
             p = settings.presets[i]
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(id: Genre.ownerID, name: g.name)
-            gains = g.gains
+            p = Preset(id: Genre.ownerID, name: g.name, preamp: g.preamp ?? 0, bands: g.bands, voice: g.voice)
+            gains = g.gains ?? gains
         }
         let a = settings.auto ? auto : AutoEQ()
         let offsets = basicOffsets(bass: settings.bass + a.bass, mid: settings.mid, treble: settings.treble + a.treble)
         gains = zip(gains, offsets).map { $0 + $1 }
         let correction = d.kind == .headphones && d.correctionOn ? d.correction : []
         p.bands = Array((correction + graphicBands(gains) + p.bands.filter(\.on)).prefix(maxBands))
-        if settings.avoidClipping { p.preamp += autoPreamp(p.bands) }
+        if settings.avoidClipping { p.preamp = min(p.preamp, 0) + autoPreamp(p.bands) }
         return p
     }
 
     func selectStyle(_ id: String) {
         guard id != settings.style else { return }
-        let before = effective.plugins.map(\.id)
+        let before = effective
         settings.style = id
-        if effective.plugins.map(\.id) != before { rebuild() }
+        let after = effective
+        if after.plugins.map(\.id) != before.plugins.map(\.id) || after.voice != before.voice { rebuild() }
     }
 
     /// Copies the current curve into a new editable style.
@@ -183,7 +184,7 @@ final class Controller: ObservableObject {
             p.name += " copy"
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(name: "My \(g.name)", bands: graphicBands(g.gains))
+            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.gains.map(graphicBands) ?? g.bands, voice: g.voice)
         }
         settings.presets.append(p)
         selectStyle("custom:\(p.id.uuidString)")
@@ -191,7 +192,7 @@ final class Controller: ObservableObject {
 
     func deleteCustom() {
         guard let i = customIndex else { return }
-        let hadPlugins = !settings.presets[i].plugins.isEmpty
+        let hadPlugins = !settings.presets[i].plugins.isEmpty || settings.presets[i].voice != nil
         let id = "custom:\(settings.presets[i].id.uuidString)"
         settings.presets.remove(at: i)
         if settings.style == id { settings.style = "flat" }

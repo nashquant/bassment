@@ -44,7 +44,7 @@ struct StyleGrid: View {
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-            ForEach(Genre.all) { g in button(g.name, id: g.id) }
+            ForEach(Genre.visible) { g in button(g.name, id: g.id) }
             ForEach(c.settings.presets) { p in button(p.name, id: "custom:\(p.id.uuidString)") }
         }
     }

@@ -57,7 +57,7 @@ func selfTest() -> Bool {
     expect(abs(responseDB(shelf, at: 20, fs: 48000) - 3) < 0.3, "low shelf +6 with -3 preamp = +3 dB at 20 Hz")
     expect(abs(responseDB(shelf, at: 10000, fs: 48000) + 3) < 0.1, "low shelf leaves 10 kHz alone")
 
-    let boost = Preset(name: "t", bands: graphicBands(Genre.find("bassBooster")!.gains))
+    let boost = Preset(name: "t", bands: graphicBands(Genre.find("bassBooster")!.gains!))
     let at32 = responseDB(boost, at: 32, fs: 48000), at4k = responseDB(boost, at: 4000, fs: 48000)
     expect(at32 > 10.5 && at32 < 13 && abs(at4k) < 0.5, "Bass Booster: ~+11 dB at 32 Hz, flat at 4 kHz")
     expect(basicOffsets(bass: 5, mid: 1, treble: -2) == [5, 5, 5, 1, 1, 1, 1, -2, -2, -2], "Bass/Mid/Treble map 3/4/3 bands")
@@ -96,9 +96,30 @@ func selfTest() -> Bool {
            "settings JSON round trip")
     let partial = try? JSONDecoder().decode(Settings.self, from: Data(#"{"appVolumes":{"a":0.3}}"#.utf8))
     expect(partial?.appVolumes["a"] == 0.3 && partial?.enabled == true && partial?.avoidClipping == false
-           && partial?.style == "flat" && partial?.favorites == ["bassBooster", "dance", "rock", "rnb", "vocalBooster"]
+           && partial?.style == "flat" && partial?.favorites == ["superBass", "dance2", "club", "rock", "rnb2", "vocalBoost"]
            && partial!.favorites.allSatisfy { Genre.find($0) != nil },
            "missing settings fields fall back to defaults")
+
+    expect(Genre.visible.count == 18 && Set(Genre.visible.map(\.name)).count == 18
+           && Settings().favorites.allSatisfy { id in Genre.visible.contains { $0.id == id } }
+           && Genre.find("trebleBooster")?.gains?.last == 11, "hidden presets leave the grid but still resolve")
+
+    expect(Genre.all.count == 31 && Genre.all.allSatisfy { g in
+               g.gains.map { $0.count == 10 && g.filters == nil } ?? (g.filters != nil && g.bands.count == g.filters!.count) }
+           && Genre.find("club")?.bands.first?.kind == .highPass && Genre.find("noVocals")?.voice == -1.2,
+           "presets.json: 31 presets, each with 10 gains or with filters that all parse")
+
+    // Gain 0 must give the music back untouched, only later; an error here means the dry path is out of step.
+    if let v = try? VoiceStage(gain: 0, centerDB: 0, sampleRate: 48000, maxFrames: 512) {
+        var vl = (0..<12800).map { sinf(Float($0) * 0.05) * 0.3 }, vr = vl.map { -$0 / 2 }
+        let src = vl
+        vl.withUnsafeMutableBufferPointer { a in vr.withUnsafeMutableBufferPointer { b in
+            for i in stride(from: 0, to: 12800, by: 512) { v.process(l: a.baseAddress! + i, r: b.baseAddress! + i, frames: 512) }
+        } }
+        let d = v.delay
+        expect(v.working && d > 0 && d < 12000 && (d..<12800).allSatisfy { abs(vl[$0] - src[$0 - d]) < 1e-4 && abs(vr[$0] + src[$0 - d] / 2) < 1e-4 },
+               "voice stage: isolation runs, gain 0 only delays")
+    } else { expect(false, "voice stage loads") }
 
     let parsed = parseAutoEQ(knownCorrections[0].text)
     expect(parsed.count == 10 && parsed[0].kind == .lowShelf && parsed[1].freq == 9465 && parsed[1].q == 3.34,

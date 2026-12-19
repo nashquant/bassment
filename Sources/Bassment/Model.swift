@@ -99,6 +99,7 @@ struct Preset: Codable, Hashable, Identifiable {
     var room: Room = .off
     var roomMix: Float = 20
     var plugins: [Plugin] = []
+    var voice: Float?   // singer level, see VoiceStage: -1 removes, 1 doubles. Optional, so older settings still load
 }
 
 enum OutputKind: String, Codable, CaseIterable, Identifiable {
@@ -130,7 +131,7 @@ struct Settings: Codable {
     var enabled = true
     var avoidClipping = false             // off: boosts are not compensated
     var style = "flat"                    // built-in preset id, or "custom:<uuid>"
-    var favorites = ["bassBooster", "dance", "rock", "rnb", "vocalBooster"] // shown in the menu bar
+    var favorites = ["superBass", "dance2", "club", "rock", "rnb2", "vocalBoost"] // shown in the menu bar
     var auto = false
     var autoReference: [Float]?           // learned average balance, see AutoEQ
     var autoSamples = 0
