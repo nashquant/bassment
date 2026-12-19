@@ -288,7 +288,7 @@ public static class SelfTest
                    ? g.Filters == null && g.Gains.Length == Genre.Freqs.Length : g.Filters != null && g.Bands.Count == g.Filters.Length))
                && Genre.Find("flat")!.Gains!.All(v => v == 0) && Genre.Find("bassBooster")!.Gains![0] == 11 && Genre.GraphicQ == 2.87f,
                "presets.json: 31 presets, each with 10 gains or with filters that all parse");
-        Expect(Genre.All.Count(g => g.Listed) == 14 && new Settings().Favorites.All(f => Genre.Find(f) is { Listed: true })
+        Expect(Genre.All.Count(g => g.Listed) == 13 && new Settings().Favorites.All(f => Genre.Find(f) is { Listed: true })
                && Genre.Find("trebleBooster") is { Hidden: true }, "hidden presets leave the grid but still resolve");
         Expect(AutoEqFile.Parse("Preamp: -6 dB\r\nFilter 1: ON HPQ Fc 30 Hz Q 0.7\nFilter 2: OFF PK Fc 100 Hz Gain 1 dB Q 1\nFilter 3: ON LS Fc 1e2 Hz Gain -1.5 dB\nFilter 4: ON PK Fc abc Hz Gain 1 dB Q 1")
                is { Count: 2 } two && two[0].Kind == FilterKind.highPass && two[0].Q == 0.7f && two[1].Kind == FilterKind.lowShelf

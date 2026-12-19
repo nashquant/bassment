@@ -26,6 +26,7 @@ IOProc ─► voice split (two presets only) ─► AVAudioEngine (manual render
 ./scripts/bundle.sh                 # builds build/Bassment.app (ad hoc signature)
 ./scripts/install.sh                # builds, installs to /Applications and restarts it
 swift scripts/icon.swift            # redraws Resources/ (app and menu bar icons)
+./scripts/benchmark-presets.py      # compares the presets with other players' and with real music
 .build/release/Bassment --selftest
 .build/release/Bassment --snapshot /path/prefix   # PNGs of the windows in every state, without touching audio
 ```
