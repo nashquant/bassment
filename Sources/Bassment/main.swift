@@ -61,15 +61,16 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     render("main-bands", main(.bands), .darkAqua, size: size)
     render("main-effects", main(.effects), .aqua, size: size)
     c.settings.style = "flat"
-    render("main-flat", main(.bands), .darkAqua, size: size)
+    render("main-flat", main(), .darkAqua, size: size)
     c.settings.enabled = false
     c.settings.style = "rock"
-    render("main-off", main(), .darkAqua, size: size)
+    render("main-off", main(.bands), .darkAqua, size: size)
     c.device.kind = .headphones
     c.device.correction = parseAutoEQ(knownCorrections[0].text)
     c.device.correctionSource = knownCorrections[0].source
     c.device.correctionOn = true
     render("device", DeviceOptions(c: c).background(canvas), .darkAqua)
+    render("download", ProblemBanner(text: "Downloading the voice model (200 MB)…").frame(width: 500).background(canvas), .darkAqua)
     render("problem", ProblemBanner(text: "Quit eqMac first: two system EQs loop the audio").frame(width: 500).background(canvas), .darkAqua)
 }
 BassmentApp.main()
@@ -132,7 +133,7 @@ func selfTest() -> Bool {
            "settings JSON round trip")
     let partial = try? JSONDecoder().decode(Settings.self, from: Data(#"{"appVolumes":{"a":0.3}}"#.utf8))
     expect(partial?.appVolumes["a"] == 0.3 && partial?.enabled == true && partial?.avoidClipping == false
-           && partial?.style == "flat" && partial?.favorites == ["superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalBooster"]
+           && partial?.style == "flat" && partial?.favorites == ["superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalOnly"]
            && partial!.favorites.allSatisfy { Genre.find($0) != nil },
            "missing settings fields fall back to defaults")
 
@@ -140,10 +141,10 @@ func selfTest() -> Bool {
            && Settings().favorites.allSatisfy { id in Genre.visible.contains { $0.id == id } }
            && Genre.find("trebleBooster")?.gains?.last == 11, "hidden presets leave the grid but still resolve")
 
-    expect(Genre.all.count == 30 && Genre.all.allSatisfy { g in
+    expect(Genre.all.count == 31 && Genre.all.allSatisfy { g in
                g.gains.map { $0.count == 10 && g.filters == nil } ?? (g.filters != nil && g.bands.count == g.filters!.count) }
-           && Genre.find("club")?.bands.first?.kind == .highPass && Genre.find("noVocals")?.voice == -1.2,
-           "presets.json: 30 presets, each with 10 gains or with filters that all parse")
+           && Genre.find("club")?.bands.first?.kind == .highPass && Genre.find("noVocals")?.voice == -1,
+           "presets.json: 31 presets, each with 10 gains or with filters that all parse")
 
     MainActor.assumeIsolated {
         Controller.passive = true
@@ -156,17 +157,23 @@ func selfTest() -> Bool {
         expect(off.bands.isEmpty && off.preamp == 0 && c.effective.bands.count == 11, "Flat applies no EQ: no sliders, no device correction")
     }
 
-    // Gain 0 must give the music back untouched, only later; an error here means the dry path is out of step.
-    if let v = try? VoiceStage(gain: 0, centerDB: 0, sampleRate: 48000, maxFrames: 512) {
-        var vl = (0..<12800).map { sinf(Float($0) * 0.05) * 0.3 }, vr = vl.map { -$0 / 2 }
-        let src = vl
-        vl.withUnsafeMutableBufferPointer { a in vr.withUnsafeMutableBufferPointer { b in
-            for i in stride(from: 0, to: 12800, by: 512) { v.process(l: a.baseAddress! + i, r: b.baseAddress! + i, frames: 512) }
+    // A fake network that calls everything voice: "only voice" gives the music back, later; "no voice" gives silence.
+    for (level, fs) in [(Float(1), 44100.0), (-1, 44100), (1, 48000)] {
+        guard let v = try? VoiceStage(level: level, sampleRate: fs, threaded: false, split: { ($0, $1) }) else { expect(false, "voice stage loads"); break }
+        let n = Int(fs * 3) / 512 * 512, src = (0..<n).map { sinf(Float($0) * 0.05) * 0.3 }
+        var l = src, r = src.map { -$0 / 2 }
+        l.withUnsafeMutableBufferPointer { a in r.withUnsafeMutableBufferPointer { b in
+            for i in stride(from: 0, to: n, by: 512) { v.process(l: a.baseAddress! + i, r: b.baseAddress! + i, frames: 512); v.work() }
         } }
-        let d = v.delay
-        expect(v.working && d > 0 && d < 12000 && (d..<12800).allSatisfy { abs(vl[$0] - src[$0 - d]) < 1e-4 && abs(vr[$0] + src[$0 - d] / 2) < 1e-4 },
-               "voice stage: isolation runs, gain 0 only delays")
-    } else { expect(false, "voice stage loads") }
+        let k: Float = level > 0 ? 1 : 0
+        expect(v.missed.load(ordering: .relaxed) == 0
+               && (v.delay..<n).allSatisfy { abs(l[$0] - k * src[$0 - v.delay]) < 1e-3 && abs(r[$0] + k * src[$0 - v.delay] / 2) < 1e-3 },
+               "voice stage at \(Int(fs)) Hz: \(level > 0 ? "only voice" : "no voice") stays in step, nothing missed")
+    }
+    let spectrum = STFT(), tone = (0..<VoiceModel.length).map { sinf(Float($0) * 0.05) * 0.3 + sinf(Float($0) * 1.1) * 0.1 }
+    var bins = [Float](repeating: 0, count: STFT.bins * 2 * STFT.frames * 2)
+    spectrum.forward(tone, into: &bins, ear: 1)
+    expect(zip(spectrum.inverse(bins, ear: 1), tone).allSatisfy { abs($0 - $1) < 1e-4 }, "voice spectrum and back gives the same sound")
 
     let parsed = parseAutoEQ(knownCorrections[0].text)
     expect(parsed.count == 10 && parsed[0].kind == .lowShelf && parsed[1].freq == 9465 && parsed[1].q == 3.34,

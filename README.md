@@ -5,17 +5,19 @@ on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
 - 10-band graphic EQ with one-click presets (Super Bass, Soul, Dance, Club, Hip-Hop, Rock, Jazz, …).
 - Bass / Mid / Treble controls (±24 dB; double-click resets) on top of any preset except Flat, which plays with no
-  EQ at all (no tone controls, no auto mode, no headphone correction).
+  EQ at all (no tone controls, no auto mode, no headphone correction). On macOS, Flat is the same as off: app volumes
+  do not apply either.
 - Preset and sliders are global; each output device (soundbar, headphones, …) is detected and gets its own correction automatically.
 - AutoEQ headphone correction, on automatically when a profile exists (Powerbeats Pro 2 built in; import any `ParametricEQ.txt`).
-- No Vocals removes the singer (macOS only; not perfect on every song). It uses Apple's voice isolation, which delays
-  the sound by about 130 ms: lips can look out of sync in videos.
+- Vocal Only leaves just the singer, No Vocals just the music (macOS only). A neural network (Mel-Band RoFormer) splits
+  them on the GPU. It delays the sound by 1 s: fine for music, out of sync in videos. The first use
+  downloads the voice model (200 MB, from this repository's releases) to `~/Library/Application Support/Bassment/`.
 - Advanced: editable parametric presets, simulated rooms (reverb), Audio Unit plugins, per-app volume.
 - A peak limiter at the end of the chain. "Avoid clipping" (off by default) lowers the volume by the largest boost.
 
 ```
 apps ─► taps (global + one per app with custom volume) ─► aggregate device ─► IOProc
-IOProc ─► voice removal (No Vocals only) ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
+IOProc ─► voice split (two presets only) ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
 ```
 
 ## Use
@@ -105,7 +107,7 @@ What differs from the Mac app:
 - An app set to a specific output device (not "Default") bypasses the EQ.
 - If Bassment is killed, a small watchdog process puts the real output back as the Windows default.
 - App volume uses Windows' own per-app volume on the pass-through device, keyed by process name.
-- No "No Vocals" preset: Windows has no built-in voice isolation.
+- No Vocal Only or No Vocals: the voice model runs only in the Mac app.
 - No Audio Unit plugins. Rooms use a built-in Freeverb, not Apple's reverb, so they sound different.
 - The EQ uses the RBJ filters the graph draws, so the curve shown is the curve applied.
 

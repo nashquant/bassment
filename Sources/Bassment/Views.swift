@@ -53,7 +53,7 @@ extension Controller {
         return settings.auto ? "Bass \(dB(auto.bass)) · Treble \(dB(auto.treble))" : "Balances each track automatically"
     }
     /// Anything the user should act on or know about; nil in the normal states.
-    var problem: String? { ["Active", "Off", "Starting"].contains(status) ? nil : status }
+    var problem: String? { ["Active", "Off", "Starting", "Flat: same as off"].contains(status) ? nil : status }
 }
 
 struct PowerSwitch: View {
@@ -173,7 +173,7 @@ struct ProblemBanner: View {
     let text: String
 
     var body: some View {
-        Label { Text(text) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.accent) }
+        Label { Text(text) } icon: { Image(systemName: text.hasPrefix("Downloading") ? "arrow.down.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(Color.accent) }
             .font(.system(size: 12))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -497,6 +497,8 @@ struct MixerPanel: View {
         VStack(spacing: 6) {
             if rows.isEmpty {
                 Text("No app is playing right now.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 56)
+            } else if c.flat {
+                Text("Flat plays every app at its own volume.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(rows) { row in
                 let changed = c.settings.appVolumes[row.bundle] != nil
@@ -514,6 +516,7 @@ struct MixerPanel: View {
                 }
                 .frame(height: 30)
             }
+            .disabled(c.flat)
         }
         .font(.system(size: 12))
     }

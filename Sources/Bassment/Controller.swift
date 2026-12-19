@@ -148,7 +148,7 @@ final class Controller: ObservableObject {
         }
     }
 
-    /// Flat is no EQ at all: sliders, auto mode and device correction are off too.
+    /// Flat is the same as off: Bassment leaves the sound alone, app volumes included (see doRebuild).
     var flat: Bool { settings.style == "flat" }
 
     /// What actually plays: headphone correction + 10-band graphic EQ (preset + Bass/Mid/Treble) + custom bands.
@@ -175,10 +175,10 @@ final class Controller: ObservableObject {
 
     func selectStyle(_ id: String) {
         guard id != settings.style else { return }
-        let before = effective
+        let before = effective, wasFlat = flat
         settings.style = id
         let after = effective
-        if after.plugins.map(\.id) != before.plugins.map(\.id) || after.voice != before.voice { rebuild() }
+        if after.plugins.map(\.id) != before.plugins.map(\.id) || after.voice != before.voice || flat != wasFlat { rebuild() }
     }
 
     /// Copies the current curve into a new editable style.
@@ -199,11 +199,10 @@ final class Controller: ObservableObject {
 
     func deleteCustom() {
         guard let i = customIndex else { return }
-        let hadPlugins = !settings.presets[i].plugins.isEmpty || settings.presets[i].voice != nil
         let id = "custom:\(settings.presets[i].id.uuidString)"
         settings.presets.remove(at: i)
         if settings.style == id { settings.style = "flat" }
-        if hadPlugins { rebuild() }
+        rebuild()
     }
 
     var custom: Preset {
@@ -336,6 +335,7 @@ final class Controller: ObservableObject {
         }
         analyzer.clear()
         guard settings.enabled else { status = "Off"; return }
+        guard !flat else { status = "Flat: same as off"; return }
         processes = AppProcess.all()
         if let other = Self.conflictingApp() {
             status = "Quit \(other.localizedName ?? "the other EQ app") first: two system EQs loop the audio"
@@ -348,9 +348,30 @@ final class Controller: ObservableObject {
             sampleRate = p.sampleRate
             status = p.failedPlugins.isEmpty ? "Active" : "Failed to load: \(p.failedPlugins.joined(separator: ", "))"
             NSLog("Bassment: active, taps=%@ inputs=%@ sr=%.0f", "\(p.tapBundles)", "\(CA.inputLayout(p.aggregate))", p.sampleRate)
+            if needsVoiceModel { fetchVoiceModel() }
         } catch {
             status = "Error: \(error)"
             NSLog("Bassment: %@", "\(error)")
+        }
+    }
+
+    private var fetchingVoice = false
+    private var needsVoiceModel: Bool { effective.voice != nil && !VoiceModel.installed }
+
+    /// The music plays unsplit until the model is here. After a failure, picking the preset again retries.
+    private func fetchVoiceModel() {
+        status = "Downloading the voice model (200 MB)…"
+        guard !fetchingVoice else { return }
+        fetchingVoice = true
+        Task {
+            defer { fetchingVoice = false }
+            do {
+                try await VoiceModel.install()
+                if effective.voice != nil { rebuild() }
+            } catch {
+                NSLog("Bassment: %@", "\(error)")
+                if needsVoiceModel { status = "Voice model download failed. Pick the preset again to retry." }
+            }
         }
     }
 
@@ -476,6 +497,7 @@ final class Controller: ObservableObject {
         runSleepTimer()
         if windowOpen || !settings.appVolumes.isEmpty { processes = AppProcess.all() }
         if debug {
+            if let p = pipeline { NSLog("Bassment: voice frames late=%d", p.lateVoice) }
             let level = (0..<Analyzer.size).reduce(Float(0)) { max($0, abs(analyzer.ring[$1])) }
             NSLog("Bassment: pico=%.4f", level)
         }

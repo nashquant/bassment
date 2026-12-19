@@ -43,6 +43,7 @@ final class Pipeline {
     private let eq = AVAudioUnitEQ(numberOfBands: maxBands)
     private let reverb = AVAudioUnitReverb()
     private var voice: VoiceStage?
+    var lateVoice: Int { voice?.missed.load(ordering: .relaxed) ?? 0 } // frames played without their split
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
         componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
@@ -162,9 +163,14 @@ final class Pipeline {
         }
     }
 
-    private func loadVoice(_ gain: Float?) {
-        guard let gain else { return }
-        do { voice = try VoiceStage(gain: gain, sampleRate: sampleRate, maxFrames: Self.maxFrames) } catch { failedPlugins.append("Voice isolation") }
+    private func loadVoice(_ level: Float?) {
+        guard let level else { return }
+        do {
+            voice = try VoiceStage(level: level, sampleRate: sampleRate, split: VoiceModel.shared().run)
+        } catch {
+            NSLog("Bassment: voice model: %@", "\(error)")
+            failedPlugins.append("voice model")
+        }
     }
 
     private func startEngine(preset: Preset) throws {
@@ -268,6 +274,7 @@ final class Pipeline {
             AudioDeviceDestroyIOProcID(aggregate, procID)
             self.procID = nil
         }
+        voice?.stop()
         if engine.isRunning { engine.stop() }
         if aggregate != 0 {
             AudioHardwareDestroyAggregateDevice(aggregate)
