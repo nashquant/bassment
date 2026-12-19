@@ -1,5 +1,5 @@
 {
-  "comment": "Built-in presets for every Bassment app (macOS and Windows). Third-party preset values: see NOTICE. The values of blues, funk, sleep and every preset with filters are ours. Saved settings refer to ids, so never change or delete one: a hidden preset leaves the grid but still works where it is already used. gains: the graphic EQ's bands. filters: AutoEQ filter lines, for curves the graphic EQ cannot draw. voice: singer level, -1 removes (macOS only; the Windows app leaves these presets out).",
+  "comment": "Built-in presets for every Bassment app (macOS and Windows). Third-party preset values: see NOTICE. The values of blues, funk, sleep and every preset with filters are ours. Saved settings refer to ids, so never change or delete one: a hidden preset leaves the grid but still works where it is already used. gains: the graphic EQ's bands. filters: AutoEQ filter lines, for curves the graphic EQ cannot draw. voice: 1 leaves only the voice, -1 only the music (macOS only; the Windows app leaves these presets out).",
   "graphic": { "freqs": [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "q": 2.87 },
   "genres": [
     { "id": "flat", "name": "Flat", "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
@@ -35,7 +35,8 @@
         "Filter 5: ON PK Fc 1500 Hz Gain -1.5 dB Q 0.60",
         "Filter 6: ON HSC Fc 9000 Hz Gain 5.0 dB Q 0.70"
     ] },
-    { "id": "noVocals", "name": "No Vocals", "preamp": 4.5, "voice": -1.2, "filters": [
+    { "id": "vocalOnly", "name": "Vocal Only", "preamp": 3, "voice": 1, "filters": [] },
+    { "id": "noVocals", "name": "No Vocals", "preamp": 3, "voice": -1, "filters": [
         "Filter 1: ON HPQ Fc 30 Hz Q 0.70",
         "Filter 2: ON LSC Fc 160 Hz Gain 8.0 dB Q 0.70",
         "Filter 3: ON PK Fc 350 Hz Gain -2.0 dB Q 0.80",
@@ -61,7 +62,7 @@
     { "id": "smallSpeakers", "name": "Small Speakers", "gains": [11, 8.5, 7, 5, 2.5, 0, -2.5, -5, -7, -8.5], "hidden": true },
     { "id": "sleep", "name": "Sleep", "gains": [5, 4.5, 3.5, 1.5, 0, -1, -3, -5, -7, -9] },
     { "id": "spokenWord", "name": "Spoken Word", "gains": [-6.92, -0.94, 0, 1.38, 6.92, 9.22, 9.68, 8.56, 5.08, 0], "hidden": true },
-    { "id": "vocalBooster", "name": "Warm Vocals", "gains": [-3, -6, -6, 3, 7.5, 7.5, 6, 3, 0, -3] },
+    { "id": "vocalBooster", "name": "Warm Vocals", "gains": [-3, -6, -6, 3, 7.5, 7.5, 6, 3, 0, -3], "hidden": true },
     { "id": "trebleBooster", "name": "Treble Booster", "gains": [0, 0, 0, 0, 0, 2.5, 5, 7, 8.5, 11], "hidden": true },
     { "id": "bassReducer", "name": "Less Bass", "gains": [-11, -8.5, -7, -5, -2.5, 0, 0, 0, 0, 0], "hidden": true },
     { "id": "trebleReducer", "name": "Treble Reducer", "gains": [0, 0, 0, 0, 0, -2.5, -5, -7, -8.5, -11], "hidden": true }

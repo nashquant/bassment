@@ -39,7 +39,7 @@ public sealed class PresetData
 
 /// Built-in one-click presets: Gains on a 10-band graphic EQ (peak bands, 0.5 octave wide), or Filters (AutoEQ lines).
 /// Hidden: left out of the preset grid, still works for whoever saved it.
-/// Voice: needs macOS' voice isolation, so these presets are left out of the grid here too.
+/// Voice: needs the voice model, which only the Mac app runs, so these presets are left out of the grid here too.
 public sealed record Genre(string Id, string Name, float[]? Gains = null, string[]? Filters = null, float Preamp = 0,
                            float? Voice = null, bool Hidden = false)
 {
@@ -47,7 +47,8 @@ public sealed record Genre(string Id, string Name, float[]? Gains = null, string
     public static float GraphicQ => PresetData.Shared.Graphic.Q;
     public static Genre[] All => PresetData.Shared.Genres;
 
-    public bool Listed => !Hidden && Voice == null;
+    // On the Mac, Vocal Only took the place of Warm Vocals; here there is no voice split, so Warm Vocals stays.
+    public bool Listed => Voice == null && (!Hidden || Id == "vocalBooster");
 
     public List<Band> Bands => Filters == null ? new() : AutoEqFile.Parse(string.Join("\n", Filters));
 
