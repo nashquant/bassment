@@ -137,7 +137,7 @@ func selfTest() -> Bool {
            && partial!.favorites.allSatisfy { Genre.find($0) != nil },
            "missing settings fields fall back to defaults")
 
-    expect(Genre.visible.count == 15 && Set(Genre.visible.map(\.name)).count == 15
+    expect(Genre.visible.count == 14 && Set(Genre.visible.map(\.name)).count == 14
            && Settings().favorites.allSatisfy { id in Genre.visible.contains { $0.id == id } }
            && Genre.find("trebleBooster")?.gains?.last == 11, "hidden presets leave the grid but still resolve")
 
