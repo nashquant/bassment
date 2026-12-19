@@ -11,30 +11,67 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     exit(0)
 }
 
-/// Renders the menu bar panel to PNGs (idle and playing, light and dark) to check layout without screen recording.
+/// Writes PNGs of the menu bar panel and the main window, light and dark, with made-up sound in the graph.
+/// The windows open behind all others, so they look inactive. Capturing them needs the screen recording permission.
 @MainActor func snapshot(prefix: String) {
-    _ = NSApplication.shared
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
     Controller.passive = true
     let c = Controller()
-    c.settings.sleepSound = SleepSound.ambient432.rawValue
+    c.settings.enabled = true
     c.settings.sleepMinutes = 30
     c.settings.sleepLevel = 0 // silent while "playing"
-    func render(_ name: String, _ scheme: ColorScheme) {
-        let host = NSHostingView(rootView: QuickView(c: c).background(Color(nsColor: .windowBackgroundColor))
-            .environment(\.colorScheme, scheme))
-        host.frame.size = host.fittingSize
-        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
+    var brown: Float = 0
+    for i in 0..<Analyzer.size { // brown noise: falls toward the treble like music
+        brown = brown * 0.985 + Float.random(in: -0.035...0.035)
+        c.analyzer.ring[i] = brown + Float.random(in: -0.02...0.02)
     }
-    render("idle", .light)
+    func render(_ name: String, _ view: some View, _ look: NSAppearance.Name, size: NSSize? = nil) {
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = size == nil ? .borderless : [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: look)
+        window.setContentSize(size ?? host.view.fittingSize)
+        window.center()
+        window.orderBack(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.2)) // layout, materials and animations settle
+        let shot = Process()
+        shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        shot.arguments = ["-x", "-o", "-l\(window.windowNumber)", "\(prefix)-\(name).png"]
+        try? shot.run()
+        shot.waitUntilExit()
+        window.orderOut(nil)
+    }
+    let canvas = Color.canvas
+    let menu = QuickView(c: c)
+    func main(_ tab: MainView.Tab = .mixer) -> some View { MainView(c: c, tab: tab) }
+    let size = NSSize(width: 940, height: 740)
+    c.settings.style = "superBass"
+    render("menu-light", menu, .aqua)
+    render("main-dark", main(), .darkAqua, size: size)
+    render("main-light", main(.sounds), .aqua, size: size)
+    render("main-small", main(), .darkAqua, size: NSSize(width: 900, height: 620))
     c.toggleSleep()
-    render("playing", .light)
-    render("playing-dark", .dark)
+    render("menu-dark-playing", menu, .darkAqua)
+    render("main-sounds", main(.sounds), .darkAqua, size: size)
     c.toggleSleep()
+    c.customize()
+    render("main-bands", main(.bands), .darkAqua, size: size)
+    render("main-effects", main(.effects), .aqua, size: size)
+    c.settings.style = "flat"
+    render("main-flat", main(), .darkAqua, size: size)
+    c.settings.enabled = false
+    c.settings.style = "rock"
+    render("main-off", main(.bands), .darkAqua, size: size)
+    c.device.kind = .headphones
+    c.device.correction = parseAutoEQ(knownCorrections[0].text)
+    c.device.correctionSource = knownCorrections[0].source
+    c.device.correctionOn = true
+    render("device", DeviceOptions(c: c).background(canvas), .darkAqua)
+    render("download", ProblemBanner(text: "Downloading the voice model (200 MB)…").frame(width: 500).background(canvas), .darkAqua)
+    render("problem", ProblemBanner(text: "Quit eqMac first: two system EQs loop the audio").frame(width: 500).background(canvas), .darkAqua)
 }
 BassmentApp.main()
 

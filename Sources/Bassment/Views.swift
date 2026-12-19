@@ -24,7 +24,9 @@ struct BassmentApp: App {
                 .onAppear { c.windowOpen = true }
                 .onDisappear { c.windowOpen = false }
         }
-        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar) // the preset name is the title
+        .defaultSize(width: 960, height: 740)
+        .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed) // start quietly in the menu bar (login item)
         .restorationBehavior(.disabled)      // and do not reopen a window left open at quit
         MenuBarExtra {
@@ -38,88 +40,77 @@ struct BassmentApp: App {
 
 // MARK: - Shared pieces
 
-struct StyleGrid: View {
+private func dB(_ v: Float) -> String { abs(v) < 0.05 ? "0 dB" : String(format: "%+.1f dB", locale: .current, v) }
+private func percent(_ v: Float) -> String { "\(Int((v * 100).rounded()))%" }
+
+extension Controller {
+    var soundCaption: String {
+        guard sleeping else { return "Plays next to your music, without the equalizer" }
+        return sleepEnd.map { "Fades out and stops at \($0.formatted(date: .omitted, time: .shortened))" } ?? "Plays until you stop it"
+    }
+    var autoCaption: String {
+        if flat { return "Flat plays without EQ" }
+        return settings.auto ? "Bass \(dB(auto.bass)) · Treble \(dB(auto.treble))" : "Balances each track automatically"
+    }
+    /// Anything the user should act on or know about; nil in the normal states.
+    var problem: String? { ["Active", "Off", "Starting", "Flat: same as off"].contains(status) ? nil : status }
+}
+
+struct PowerSwitch: View {
     @ObservedObject var c: Controller
-    var columns = 4
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-            ForEach(Genre.visible) { g in button(g.name, id: g.id) }
-            ForEach(c.settings.presets) { p in button(p.name, id: "custom:\(p.id.uuidString)") }
-        }
+        Toggle("Equalizer", isOn: $c.settings.enabled)
+            .toggleStyle(SmallSwitch())
+            .onChange(of: c.settings.enabled) { c.rebuild() }
+            .help(c.settings.enabled ? "Turn the equalizer off" : "Turn the equalizer on")
     }
+}
 
-    private func button(_ name: String, id: String) -> some View {
-        let selected = c.settings.style == id
-        let favorite = c.settings.favorites.contains(id)
-        return Button { c.selectStyle(id) } label: {
-            HStack(spacing: 3) {
-                if favorite { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
-                Text(name).lineLimit(1)
+/// Output device: name, correction in use, and a popover to fix both.
+struct OutputButton: View {
+    @ObservedObject var c: Controller
+    @LocalState private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: c.device.kind == .headphones ? "headphones" : "hifispeaker").foregroundStyle(.secondary)
+                Text(c.outputName)
+                Text(c.optimization).fontWeight(.regular).foregroundStyle(.secondary)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 4)
         }
-        .buttonStyle(.bordered)
-        .tint(selected ? .orange : nil)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.orange : .clear, lineWidth: 2))
-        .contextMenu {
-            Button(favorite ? "Remove from Favorites" : "Add to Favorites") { c.toggleFavorite(id) }
+        .buttonStyle(QuietButton(outline: false))
+        .help("Device type and headphone correction")
+        .popover(isPresented: $open) {
+            DeviceOptions(c: c).background(Color.raised.padding(-40)) // past the edges: the arrow too
         }
     }
 }
 
-struct BasicEQ: View {
+struct DeviceOptions: View {
     @ObservedObject var c: Controller
 
     var body: some View {
-        VStack(spacing: 4) {
-            row("Bass", $c.settings.bass)
-            row("Mid", $c.settings.mid)
-            row("Treble", $c.settings.treble)
-        }
-        .disabled(c.flat)
-    }
-
-    private func row(_ label: String, _ v: Binding<Float>) -> some View {
-        HStack {
-            Text(label).frame(width: 60, alignment: .leading)
-            Slider(value: v, in: -24...24, step: 0.5)
-            Text(String(format: "%+.1f dB", v.wrappedValue)).monospacedDigit().frame(width: 62, alignment: .trailing)
-        }
-    }
-}
-
-struct Header: View {
-    @ObservedObject var c: Controller
-
-    var body: some View {
-        HStack {
-            Toggle("On", isOn: $c.settings.enabled)
-                .toggleStyle(.switch)
-                .onChange(of: c.settings.enabled) { c.rebuild() }
-            Spacer()
-            Text(c.status).font(.caption).foregroundStyle(c.status == "Active" || c.flat ? Color.secondary : Color.orange)
-        }
-    }
-}
-
-struct OutputRow: View {
-    @ObservedObject var c: Controller
-
-    var body: some View {
-        HStack {
-            Image(systemName: c.device.kind == .headphones ? "headphones" : "hifispeaker")
-            VStack(alignment: .leading, spacing: 1) {
-                Text(c.outputName).bold().lineLimit(1)
-                Text(c.optimization).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
+        VStack(alignment: .leading, spacing: 12) {
+            Text(c.outputName).fontWeight(.semibold)
             // Detected automatically; the menu only fixes a wrong guess.
-            Menu(c.device.kind.label) {
-                ForEach(OutputKind.allCases) { k in Button(k.label) { c.device.kind = k } }
+            HStack {
+                Text("Type")
+                Spacer()
+                MenuPicker(label: "Type", selection: $c.device.kind, options: OutputKind.allCases.map { ($0, $0.label) })
             }
-            .menuStyle(.borderlessButton).fixedSize()
+            Hairline()
+            SwitchRow(title: "Headphone correction",
+                      caption: c.device.correction.isEmpty ? "No profile for this device" : c.device.correctionSource,
+                      isOn: $c.device.correctionOn)
+                .disabled(c.device.correction.isEmpty || c.device.kind != .headphones)
+            Button("Import AutoEQ Profile…", action: c.importCorrection).buttonStyle(QuietButton())
         }
+        .font(.system(size: 12))
+        .padding(14)
+        .frame(width: 290)
     }
 }
 
@@ -127,50 +118,42 @@ struct VolumeRow: View {
     @ObservedObject var c: Controller
 
     var body: some View {
-        HStack {
-            Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-            Slider(value: c.volumeBinding, in: 0...1)
-            Text(c.volume.map { "\(Int(($0 * 100).rounded()))%" } ?? "—").monospacedDigit().frame(width: 40, alignment: .trailing)
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.wave.2.fill", variableValue: Double(c.volume ?? 0)).foregroundStyle(.secondary).frame(width: 18)
+            LevelSlider(label: "Output volume", value: c.volumeBinding, range: 0...1)
+            Text(c.volume.map(percent) ?? "—").monospacedDigit().foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
         }
+        .font(.system(size: 12))
         .disabled(c.volume == nil)
         .help(c.volume == nil ? "This output has no volume control" : "Output volume")
     }
 }
 
-struct SleepPanel: View {
+struct TimerMenu: View {
     @ObservedObject var c: Controller
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Two rows: one row with both pickers and the button does not fit the 280 pt menu.
-            HStack {
-                Image(systemName: "moon.zzz").foregroundStyle(.secondary).frame(width: 18)
-                Picker("Sound", selection: $c.settings.sleepSound) {
-                    ForEach(SleepSound.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                .labelsHidden()
-                Button { c.toggleSleep() } label: { Image(systemName: c.sleeping ? "stop.fill" : "play.fill") }
-                    .help(c.sleeping ? "Stop" : "Play")
+        MenuPicker(label: "Timer", selection: $c.settings.sleepMinutes, options:
+            [(0, "No timer")] + [5, 10, 15, 30, 60, 90, 120, 180, 300, 480].map { ($0, $0 % 60 == 0 ? "\($0 / 60) h" : "\($0) min") })
+            .onChange(of: c.settings.sleepMinutes) { c.restartSleepTimer() }
+            .help("Fades out and stops after this time")
+    }
+}
+
+struct SwitchRow: View {
+    let title: String
+    let caption: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12, weight: .medium))
+                Text(caption).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
-            HStack {
-                Image(systemName: "timer").foregroundStyle(.secondary).frame(width: 18)
-                Picker("Timer", selection: $c.settings.sleepMinutes) {
-                    Text("No timer").tag(0)
-                    ForEach([5, 10, 15, 30, 60, 90, 120, 180, 300, 480], id: \.self) { m in
-                        Text(m % 60 == 0 ? "\(m / 60) h" : "\(m) min").tag(m)
-                    }
-                }
-                .labelsHidden()
-                .onChange(of: c.settings.sleepMinutes) { c.restartSleepTimer() }
-            }
-            if c.sleeping {
-                HStack {
-                    Image(systemName: "speaker.wave.1").foregroundStyle(.secondary).frame(width: 18)
-                    Slider(value: $c.settings.sleepLevel, in: 0...1)
-                }
-                Text(c.sleepEnd.map { "Fades out and stops at \($0.formatted(date: .omitted, time: .shortened))" } ?? "Plays until you stop it")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: $isOn).toggleStyle(SmallSwitch()).accessibilityHint(caption)
         }
     }
 }
@@ -179,16 +162,23 @@ struct AutoToggle: View {
     @ObservedObject var c: Controller
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Toggle("Auto", isOn: $c.settings.auto)
-                .onChange(of: c.settings.auto) { c.autoToggled() }
-                .help("Adjusts bass and treble per track toward the balance you usually listen to")
-                .disabled(c.flat)
-            Text(c.flat ? "Flat plays without EQ. Pick another preset to adjust the sound." : c.settings.auto
-                 ? String(format: "Bass %+.1f dB · Treble %+.1f dB", c.auto.bass, c.auto.treble)
-                 : "Balances each track automatically")
-                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-        }
+        SwitchRow(title: "Auto balance", caption: c.autoCaption, isOn: $c.settings.auto)
+            .onChange(of: c.settings.auto) { c.autoToggled() }
+            .help("Adjusts bass and treble per track toward the balance you usually listen to")
+            .disabled(c.flat)
+    }
+}
+
+struct ProblemBanner: View {
+    let text: String
+
+    var body: some View {
+        Label { Text(text) } icon: { Image(systemName: text.hasPrefix("Downloading") ? "arrow.down.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(Color.accent) }
+            .font(.system(size: 12))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Color.accent.opacity(0.12))
     }
 }
 
@@ -199,38 +189,27 @@ struct QuickView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Header(c: c)
-            OutputRow(c: c)
-            VolumeRow(c: c)
-            Divider()
-            VStack(spacing: 2) {
-                ForEach(c.favorites, id: \.self) { id in
-                    let selected = c.settings.style == id
-                    Button { c.selectStyle(id) } label: {
-                        HStack {
-                            Text(c.name(of: id))
-                            Spacer()
-                            if selected { Image(systemName: "checkmark").foregroundStyle(.orange) }
-                        }
-                        .contentShape(Rectangle())
-                        .padding(.vertical, 5).padding(.horizontal, 8)
-                        .background(selected ? Color.orange.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                    }
-                    .buttonStyle(.plain)
-                }
-                if c.favorites.isEmpty {
-                    Text("Right-click a preset in the app to add it here.").font(.caption).foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(c.styleName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Spacer()
+                PowerSwitch(c: c)
             }
-            if !c.favorites.contains(c.settings.style) {
-                Text("Now: \(c.styleName)").font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            Hairline()
+            if let p = c.problem { ProblemBanner(text: p) }
+            favorites.padding(8)
+            Hairline()
+            VStack(alignment: .leading, spacing: 6) {
+                OutputButton(c: c).padding(.horizontal, -6)
+                VolumeRow(c: c)
             }
-            Divider()
-            AutoToggle(c: c)
-            Divider()
-            SleepPanel(c: c)
-            Divider()
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            Hairline()
+            AutoToggle(c: c).padding(.horizontal, 14).padding(.vertical, 10)
+            Hairline()
+            sounds.padding(.horizontal, 14).padding(.vertical, 10)
+            Hairline()
             HStack {
                 Button("Open Bassment") {
                     openWindow(id: "main")
@@ -239,9 +218,36 @@ struct QuickView: View {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
+            .buttonStyle(QuietButton(outline: false))
+            .padding(8)
         }
-        .padding(12)
-        .frame(width: 280)
+        .frame(width: 310)
+        .background(Color.canvas)
+    }
+
+    @ViewBuilder private var favorites: some View {
+        if c.favorites.isEmpty {
+            Text("Star a preset in the app to add it here.").font(.system(size: 11)).foregroundStyle(.secondary).padding(6)
+        } else {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible())], spacing: 2) {
+                ForEach(c.favorites, id: \.self) { PresetRow(c: c, id: $0, starrable: false) }
+            }
+        }
+    }
+
+    private var sounds: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                PlayButton(c: c)
+                MenuPicker(label: "Sound", selection: $c.settings.sleepSound, options: SleepSound.allCases.map { ($0.rawValue, $0.label) }, width: 124)
+                Spacer(minLength: 0)
+                TimerMenu(c: c)
+            }
+            if c.sleeping {
+                LevelSlider(label: "Sound level", value: $c.settings.sleepLevel, range: 0...1)
+                Text(c.soundCaption).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -249,254 +255,403 @@ struct QuickView: View {
 
 struct MainView: View {
     @ObservedObject var c: Controller
+    @LocalState var tab = Tab.mixer
+
+    enum Tab: String, CaseIterable { case mixer = "Mixer", sounds = "Sounds", bands = "Bands", effects = "Effects" }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Header(c: c)
-                OutputRow(c: c)
-                VolumeRow(c: c)
-
-                section("Preset") { StyleGrid(c: c) }
-                section("Bass · Mid · Treble") {
-                    BasicEQ(c: c)
-                    Toggle("Avoid clipping (lowers volume by the largest boost)", isOn: $c.settings.avoidClipping)
-                        .font(.callout)
-                    AutoToggle(c: c)
+        HStack(spacing: 0) {
+            PresetList(c: c).frame(width: 212)
+            Hairline(vertical: true)
+            VStack(spacing: 0) {
+                PresetHeader(c: c) { c.customize(); tab = .bands }
+                Hairline()
+                if let p = c.problem { ProblemBanner(text: p) }
+                EQGraph(c: c).frame(minHeight: 180)
+                Hairline()
+                ToneStrip(c: c)
+                Hairline()
+                tabs
+                panel.frame(height: 176)
+                Hairline()
+                HStack(spacing: 24) {
+                    OutputButton(c: c)
+                    Spacer(minLength: 0)
+                    VolumeRow(c: c).frame(width: 230)
                 }
-                EQGraph(c: c)
-                section("Sounds") { SleepPanel(c: c) }
-                Text("Preset and sliders apply to every output. Each device gets its own correction automatically. Right-click a preset to add it to the menu bar favorites.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                DisclosureGroup("Device correction") { correction.padding(.top, 6) }
-                DisclosureGroup("Edit preset") { editor.padding(.top, 6) }
-                DisclosureGroup("App volume") { apps.padding(.top, 6) }
+                .padding(.leading, 10).padding(.trailing, 16).frame(height: 42)
             }
-            .padding(16)
         }
-        .frame(width: 560, height: 760)
+        .background(Color.canvas)
+        .ignoresSafeArea()
+        .frame(minWidth: 900, minHeight: 620)
+        // AppKit gives the focus to the first text field: a custom preset would open with its name selected.
+        .onAppear { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
     }
 
-    private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
-            content()
-        }
-    }
-
-    private var correction: some View {
-        HStack {
-            Toggle(isOn: $c.device.correctionOn) {
-                Text(c.device.correction.isEmpty ? "No correction for these headphones"
-                     : "Headphone correction: \(c.device.correctionSource)")
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            ForEach(Tab.allCases, id: \.self) { t in
+                Button { tab = t } label: {
+                    HStack(spacing: 5) {
+                        Text(t.rawValue).font(.system(size: 12, weight: .medium)).foregroundStyle(tab == t ? .primary : .secondary)
+                        if t == .sounds && c.sleeping { Circle().fill(Color.accent).frame(width: 5, height: 5) }
+                    }
+                    .padding(.horizontal, 10).frame(height: 24)
+                    .background(tab == t ? Color.selected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == t ? .isSelected : [])
             }
-            .disabled(c.device.correction.isEmpty)
             Spacer()
-            Button("Import AutoEQ…", action: c.importCorrection)
+            if tab == .bands && c.customIndex != nil {
+                Button { c.addBand() } label: { Label("Add band", systemImage: "plus") }.buttonStyle(QuietButton(outline: false))
+            }
         }
-        .font(.callout)
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
     }
 
-    @ViewBuilder private var editor: some View {
-        if c.customIndex == nil {
-            HStack {
-                Text("\(c.styleName) is built in.").foregroundStyle(.secondary)
-                Button("Make editable copy", action: c.customize)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    TextField("Name", text: $c.custom.name).frame(width: 200)
-                    Button("Duplicate", action: c.customize)
-                    Button("Delete", role: .destructive, action: c.deleteCustom)
+    @ViewBuilder private var panel: some View {
+        switch tab {
+        case .mixer: ScrollView { MixerPanel(c: c).padding(.horizontal, 20).padding(.vertical, 6) }
+        case .sounds: SoundsPanel(c: c).padding(.horizontal, 20)
+        case .bands, .effects:
+            if c.customIndex == nil {
+                VStack(spacing: 10) {
+                    Text("\(c.styleName) is built in. Make a copy to edit its \(tab == .bands ? "bands" : "room and plugins").")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Button("Customize", action: c.customize).buttonStyle(QuietButton())
                 }
-                Text("Drag the points on the graph, or edit the bands:").font(.caption).foregroundStyle(.secondary)
-                bands
-                HStack {
-                    Picker("Room", selection: $c.custom.room) {
-                        ForEach(Room.allCases) { Text($0.label).tag($0) }
-                    }
-                    .frame(width: 220)
-                    Slider(value: $c.custom.roomMix, in: 0...100).disabled(c.custom.room == .off)
-                    Text("\(Int(c.custom.roomMix))%").monospacedDigit().frame(width: 40)
-                }
-                plugins
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if tab == .bands {
+                ScrollView { BandsPanel(c: c).padding(.horizontal, 20).padding(.vertical, 6) }
+            } else {
+                ScrollView { EffectsPanel(c: c).padding(.horizontal, 20).padding(.vertical, 10) }
             }
         }
     }
+}
 
-    private var bands: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach($c.custom.bands) { $b in
-                HStack(spacing: 6) {
-                    Toggle("", isOn: $b.on).labelsHidden()
-                    Picker("", selection: $b.kind) {
-                        ForEach(FilterKind.allCases) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden().frame(width: 96)
-                    TextField("Hz", value: $b.freq, format: .number.precision(.fractionLength(0))).frame(width: 58)
-                    if b.kind.hasGain {
-                        Slider(value: $b.gain, in: -18...18)
-                        Text(String(format: "%+.1f", b.gain)).monospacedDigit().frame(width: 38)
-                    } else {
-                        Spacer()
-                    }
-                    if b.kind.hasQ {
-                        TextField("Q", value: $b.q, format: .number.precision(.fractionLength(2))).frame(width: 44)
-                    }
-                    Button { c.removeBand(b.id) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                }
+struct PresetList: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        let favorites = c.favorites
+        let mine = c.settings.presets.map { "custom:\($0.id.uuidString)" }.filter { !favorites.contains($0) }
+        let builtIn = Genre.visible.map(\.id).filter { !favorites.contains($0) }
+        let order = favorites + mine + builtIn
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                section("Favorites", favorites)
+                section("My presets", mine)
+                section("Presets", builtIn)
             }
-            Button("Add band", systemImage: "plus", action: c.addBand)
+            .padding(.horizontal, 8).padding(.bottom, 12)
+        }
+        .scrollIndicators(.never)
+        .padding(.top, 34) // the window buttons
+        .background(Color.sidebar)
+        .focusable().focusEffectDisabled()
+        .onMoveCommand { dir in
+            guard let i = order.firstIndex(of: c.settings.style) else { return }
+            let next = dir == .up ? i - 1 : dir == .down ? i + 1 : i
+            if order.indices.contains(next) { c.selectStyle(order[next]) }
         }
     }
 
-    private var plugins: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Plugins (Audio Units)").font(.subheadline).bold()
-            ForEach($c.custom.plugins) { $p in
-                HStack {
-                    Toggle("", isOn: $p.on).labelsHidden()
-                    Text(p.name)
-                    Spacer()
-                    Button("Open") { c.openPlugin(p.id) }
-                    Button { c.removePlugin(p.id) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                }
-            }
-            Menu("Add plugin") {
-                ForEach(c.components, id: \.self) { comp in
-                    Button("\(comp.manufacturerName) · \(comp.name)") { c.addPlugin(comp) }
-                }
-            }
-            .frame(width: 180)
+    @ViewBuilder private func section(_ title: String, _ ids: [String]) -> some View {
+        if !ids.isEmpty {
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(ids, id: \.self) { PresetRow(c: c, id: $0) }
         }
     }
+}
 
-    private var apps: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if c.appRows.isEmpty {
-                Text("No app is playing right now.").font(.caption).foregroundStyle(.secondary)
+struct PresetRow: View {
+    @ObservedObject var c: Controller
+    let id: String
+    var starrable = true
+    @LocalState private var hover = false
+
+    var body: some View {
+        let selected = c.settings.style == id
+        Button { c.selectStyle(id) } label: {
+            HStack(spacing: 10) {
+                PresetThumb(c: c, id: id, selected: selected)
+                Text(c.name(of: id)).font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? .primary : Color.primary.opacity(0.75)).lineLimit(1)
+                Spacer(minLength: 0)
             }
-            if c.flat { Text("Flat plays every app at its own volume.").font(.caption).foregroundStyle(.secondary) }
-            ForEach(c.appRows) { row in
-                HStack {
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(selected ? Color.selected : hover ? .hover : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .overlay(alignment: .trailing) { if hover && starrable { FavoriteButton(c: c, id: id).padding(.trailing, 2) } }
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button(c.settings.favorites.contains(id) ? "Remove from Favorites" : "Add to Favorites") { c.toggleFavorite(id) }
+        }
+    }
+}
+
+struct FavoriteButton: View {
+    @ObservedObject var c: Controller
+    let id: String
+
+    var body: some View {
+        let on = c.settings.favorites.contains(id)
+        Button { c.toggleFavorite(id) } label: {
+            Image(systemName: on ? "star.fill" : "star").foregroundStyle(on ? Color.accent : .secondary)
+        }
+        .buttonStyle(QuietButton(outline: false))
+        .help(on ? "Remove from the menu bar favorites" : "Add to the menu bar favorites")
+        .accessibilityLabel(on ? "Remove from Favorites" : "Add to Favorites")
+    }
+}
+
+struct PresetHeader: View {
+    @ObservedObject var c: Controller
+    let customize: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if c.customIndex != nil {
+                TextField("Name", text: $c.custom.name).textFieldStyle(.plain).font(.system(size: 14, weight: .semibold))
+                    .fixedSize().help("Click to rename")
+                Text("Custom").foregroundStyle(.secondary)
+            } else {
+                Text(c.styleName).font(.system(size: 14, weight: .semibold))
+                Text("Built-in").foregroundStyle(.secondary)
+            }
+            FavoriteButton(c: c, id: c.settings.style)
+            Spacer()
+            if c.customIndex == nil {
+                Button("Customize", action: customize).buttonStyle(QuietButton()).help("Make an editable copy of this preset")
+            } else {
+                Button("Duplicate", action: customize).buttonStyle(QuietButton())
+                Button("Delete", role: .destructive, action: c.deleteCustom).buttonStyle(QuietButton())
+            }
+            Hairline(vertical: true).frame(height: 18).padding(.horizontal, 6)
+            Text(c.settings.enabled ? "On" : "Off").foregroundStyle(.secondary).accessibilityHidden(true)
+            PowerSwitch(c: c)
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 16)
+        .frame(height: 44) // no taller toolbar to center the window buttons: it would take this row's clicks
+        .background(Color.canvas)
+        .gesture(WindowDragGesture()) // there is no title bar to move the window by
+    }
+}
+
+struct ToneStrip: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Group {
+                tone("Bass", $c.settings.bass)
+                Hairline(vertical: true)
+                tone("Mid", $c.settings.mid)
+                Hairline(vertical: true)
+                tone("Treble", $c.settings.treble)
+            }
+            .disabled(c.flat)
+            Hairline(vertical: true)
+            VStack(spacing: 10) {
+                AutoToggle(c: c)
+                SwitchRow(title: "Avoid clipping", caption: "Lowers the volume to fit boosts", isOn: $c.settings.avoidClipping)
+            }
+            .padding(.horizontal, 16)
+            .frame(width: 258)
+        }
+        .frame(height: 88)
+    }
+
+    private func tone(_ label: String, _ v: Binding<Float>) -> some View {
+        HStack(spacing: 12) {
+            Knob(label: label, value: v, range: -24...24, step: 0.5)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                Text(dB(v.wrappedValue)).font(.system(size: 14, weight: .semibold)).monospacedDigit().lineLimit(1).fixedSize()
+            }
+            .opacity(c.flat ? 0.4 : 1)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 16)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Panels
+
+struct MixerPanel: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        let rows = c.appRows
+        VStack(spacing: 6) {
+            if rows.isEmpty {
+                Text("No app is playing right now.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 56)
+            } else if c.flat {
+                Text("Flat plays every app at its own volume.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(rows) { row in
+                let changed = c.settings.appVolumes[row.bundle] != nil
+                HStack(spacing: 10) {
+                    Image(nsImage: row.icon).resizable().frame(width: 22, height: 22)
                     Text(row.name).lineLimit(1).frame(width: 150, alignment: .leading)
-                    Slider(value: c.volume(row.bundle), in: 0...1) { editing in
-                        if !editing { c.volumeCommitted(row.bundle) }
-                    }
-                    Text("\(Int((c.settings.appVolumes[row.bundle] ?? 1) * 100))%").monospacedDigit().frame(width: 40)
+                    LevelSlider(label: "\(row.name) volume", value: c.volume(row.bundle), range: 0...1) { c.volumeCommitted(row.bundle) }
+                    Text(percent(c.settings.appVolumes[row.bundle] ?? 1)).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(width: 40, alignment: .trailing)
                     Button { c.resetVolume(row.bundle) } label: { Image(systemName: "arrow.uturn.backward") }
-                        .buttonStyle(.borderless)
-                        .disabled(c.settings.appVolumes[row.bundle] == nil)
+                        .buttonStyle(QuietButton(outline: false))
+                        .opacity(changed ? 1 : 0).disabled(!changed)
                         .help("Back to normal volume")
+                        .accessibilityLabel("Reset \(row.name) volume")
                 }
+                .frame(height: 30)
             }
             .disabled(c.flat)
         }
+        .font(.system(size: 12))
     }
 }
 
-// MARK: - Graph
-
-struct EQGraph: View {
+struct SoundsPanel: View {
     @ObservedObject var c: Controller
-    @StateObject private var d = DragState()
-    @Environment(\.appearsActive) private var active
-    private let range: Double = 18
 
     var body: some View {
-        GeometryReader { geo in
-            // Redraw only while the window is in front: a hidden graph costs CPU for nothing.
-            TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !active)) { _ in
-                Canvas { ctx, size in draw(ctx, size) }
+        VStack(spacing: 16) {
+            HStack(spacing: 6) { ForEach(SleepSound.allCases) { tile($0) } }
+            HStack(spacing: 10) {
+                PlayButton(c: c)
+                Text(c.soundCaption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
+                LevelSlider(label: "Sound level", value: $c.settings.sleepLevel, range: 0...1).frame(width: 130)
+                TimerMenu(c: c).padding(.leading, 6)
             }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
+        .padding(.top, 10)
+    }
+
+    private func tile(_ s: SleepSound) -> some View {
+        let selected = c.settings.sleepSound == s.rawValue
+        return Button { c.settings.sleepSound = s.rawValue } label: {
+            VStack(spacing: 7) {
+                Image(systemName: s.symbol).font(.system(size: 16)).frame(height: 20).foregroundStyle(selected ? Color.accent : .secondary)
+                Text(s.label).font(.system(size: 11)).foregroundStyle(selected ? .primary : .secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity).frame(height: 68).padding(.horizontal, 2)
+            .background(selected ? Color.selected : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.hairline))
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag($0.location, geo.size) }
-                .onEnded { _ in d.id = nil; d.started = false })
         }
-        .frame(height: 200)
-        .background(Color.black.opacity(0.3))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
-    private func x(_ f: Double, _ w: CGFloat) -> CGFloat { CGFloat(log(f / 20) / log(1000)) * w }
-    private func freq(_ x: CGFloat, _ w: CGFloat) -> Double { 20 * pow(1000, Double(x / w)) }
-    private func y(_ g: Double, _ h: CGFloat) -> CGFloat { h / 2 - CGFloat(g / range) * h / 2 }
-
-    private func draw(_ ctx: GraphicsContext, _ s: CGSize) {
-        var grid = Path()
-        for f in [50.0, 100, 200, 500, 1000, 2000, 5000, 10000] {
-            grid.move(to: CGPoint(x: x(f, s.width), y: 0))
-            grid.addLine(to: CGPoint(x: x(f, s.width), y: s.height))
-        }
-        for g in stride(from: -12.0, through: 12, by: 6) {
-            grid.move(to: CGPoint(x: 0, y: y(g, s.height)))
-            grid.addLine(to: CGPoint(x: s.width, y: y(g, s.height)))
-        }
-        ctx.stroke(grid, with: .color(.white.opacity(0.1)), lineWidth: 0.5)
-        for (f, label) in [(100.0, "100"), (1000, "1k"), (10000, "10k")] {
-            ctx.draw(Text(label).font(.system(size: 9)).foregroundStyle(.secondary),
-                     at: CGPoint(x: x(f, s.width) + 10, y: s.height - 8))
-        }
-
-        // Spectrum: -90…0 dBFS over the full height.
-        let pts = max(16, Int(s.width / 3))
-        let spec = c.analyzer.spectrum(points: pts, fs: c.sampleRate)
-        var area = Path()
-        area.move(to: CGPoint(x: 0, y: s.height))
-        for (i, db) in spec.enumerated() {
-            let py = s.height - CGFloat((Double(db) + 90) / 90) * s.height
-            area.addLine(to: CGPoint(x: CGFloat(i) / CGFloat(pts) * s.width, y: min(s.height, max(0, py))))
-        }
-        area.addLine(to: CGPoint(x: s.width, y: s.height))
-        ctx.fill(area, with: .color(.cyan.opacity(0.18)))
-
-        // Final curve, preamp excluded so the shape reads around 0 dB.
-        var shape = c.effective
-        shape.preamp = 0
-        var curve = Path()
-        for px in stride(from: CGFloat(0), through: s.width, by: 2) {
-            let pt = CGPoint(x: px, y: y(responseDB(shape, at: freq(px, s.width), fs: c.sampleRate), s.height))
-            px == 0 ? curve.move(to: pt) : curve.addLine(to: pt)
-        }
-        ctx.stroke(curve, with: .color(.orange), lineWidth: 2)
-
-        guard c.customIndex != nil else { return }
-        for (i, b) in c.custom.bands.enumerated() {
-            let pt = CGPoint(x: x(Double(b.freq), s.width), y: y(b.kind.hasGain ? Double(b.gain) : 0, s.height))
-            let r: CGFloat = d.id == b.id ? 8 : 6
-            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: 2 * r, height: 2 * r)),
-                     with: .color(b.on ? .orange : .gray))
-            ctx.draw(Text("\(i + 1)").font(.system(size: 8)).foregroundStyle(.black), at: pt)
-        }
-    }
-
-    private func drag(_ loc: CGPoint, _ s: CGSize) {
-        guard c.customIndex != nil else { return }
-        if !d.started {
-            d.started = true
-            d.id = c.custom.bands.min { dist($0, loc, s) < dist($1, loc, s) }
-                .flatMap { dist($0, loc, s) < 20 ? $0.id : nil }
-        }
-        guard let id = d.id, let i = c.custom.bands.firstIndex(where: { $0.id == id }) else { return }
-        var b = c.custom.bands[i]
-        b.freq = Float(min(max(freq(loc.x, s.width), 20), 20000)).rounded()
-        if b.kind.hasGain {
-            b.gain = Float(min(max((s.height / 2 - loc.y) / (s.height / 2) * range, -range), range) * 10).rounded() / 10
-        }
-        c.custom.bands[i] = b
-    }
-
-    private func dist(_ b: Band, _ p: CGPoint, _ s: CGSize) -> CGFloat {
-        hypot(x(Double(b.freq), s.width) - p.x, y(b.kind.hasGain ? Double(b.gain) : 0, s.height) - p.y)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// `@State` is a macro whose plugin ships only with Xcode; a plain object avoids it.
-final class DragState: ObservableObject {
-    var id: UUID?
-    var started = false
+struct BandsPanel: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if c.custom.bands.isEmpty { Text("No bands yet.").foregroundStyle(.secondary).padding(.top, 56) }
+            ForEach(Array($c.custom.bands.enumerated()), id: \.element.id) { i, $b in band(i, $b) }
+        }
+        .font(.system(size: 12))
+    }
+
+    private func band(_ i: Int, _ b: Binding<Band>) -> some View {
+        let v = b.wrappedValue
+        return HStack(spacing: 10) {
+            Button { b.wrappedValue.on.toggle() } label: {
+                Circle().fill(v.on ? Color.band(i) : .clear).overlay(Circle().strokeBorder(Color.band(i), lineWidth: 1.5))
+                    .frame(width: 12, height: 12).frame(width: 22, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(v.on ? "Turn this band off" : "Turn this band on")
+            .accessibilityLabel("Band \(i + 1)").accessibilityValue(v.on ? "On" : "Off")
+            Group {
+                MenuPicker(label: "Type", selection: b.kind, options: FilterKind.allCases.map { ($0, $0.label) }, width: 82)
+                field("Hz", b.freq, digits: 0, width: 46)
+                LevelSlider(label: "Band \(i + 1) gain", value: b.gain, range: -18...18, origin: 0, step: 0.1, color: .band(i))
+                    .opacity(v.kind.hasGain ? 1 : 0).disabled(!v.kind.hasGain)
+                Text(dB(v.gain)).monospacedDigit().foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
+                    .opacity(v.kind.hasGain ? 1 : 0)
+                field("Q", b.q, digits: 2, width: 34).opacity(v.kind.hasQ ? 1 : 0).disabled(!v.kind.hasQ)
+            }
+            .opacity(v.on ? 1 : 0.5)
+            RemoveButton(label: "Remove band \(i + 1)") { c.removeBand(v.id) }
+        }
+        .frame(height: 32)
+    }
+
+    private func field(_ unit: String, _ v: Binding<Float>, digits: Int, width: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            TextField(unit, value: v, format: .number.precision(.fractionLength(digits)).grouping(.never))
+                .textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().frame(width: width)
+            Text(unit).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8).frame(height: 26)
+        .background(Color.hover, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+struct EffectsPanel: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            row("Room") {
+                MenuPicker(label: "Room", selection: $c.custom.room, options: Room.allCases.map { ($0, $0.label) }, width: 100)
+                LevelSlider(label: "Room amount", value: $c.custom.roomMix, range: 0...100).disabled(c.custom.room == .off)
+                Text("\(Int(c.custom.roomMix))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+            }
+            Hairline()
+            ForEach($c.custom.plugins) { $p in
+                row(p.name) {
+                    Spacer()
+                    Button("Open") { c.openPlugin(p.id) }.buttonStyle(QuietButton())
+                    Toggle(p.name, isOn: $p.on).toggleStyle(SmallSwitch())
+                    RemoveButton(label: "Remove \(p.name)") { c.removePlugin(p.id) }
+                }
+            }
+            row("Plugins") {
+                Menu("Add Audio Unit") {
+                    ForEach(c.components, id: \.self) { comp in
+                        Button("\(comp.manufacturerName) · \(comp.name)") { c.addPlugin(comp) }
+                    }
+                }
+                .menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden).fixedSize()
+                Spacer()
+            }
+        }
+        .font(.system(size: 12))
+    }
+
+    private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            Text(title).lineLimit(1).frame(width: 110, alignment: .leading)
+            content()
+        }
+        .frame(minHeight: 26)
+    }
+}
+
+struct RemoveButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary) }
+            .buttonStyle(QuietButton(outline: false)).help(label).accessibilityLabel(label)
+    }
 }

@@ -63,6 +63,9 @@ struct Genre: Identifiable, Decodable {
 
     var bands: [Band] { filters.map { parseAutoEQ($0.joined(separator: "\n")) } ?? [] }
 
+    /// The whole curve as bands, graphic EQ included.
+    var curve: [Band] { gains.map(graphicBands) ?? bands }
+
     static func find(_ id: String) -> Genre? { all.first { $0.id == id } }
 
     /// The values are in core/presets.json. Third-party preset values: see NOTICE.
