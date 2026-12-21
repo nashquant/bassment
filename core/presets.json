@@ -4,9 +4,9 @@
   "genres": [
     { "id": "flat", "name": "Flat", "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
     { "id": "superBass", "name": "Super Bass", "preamp": -3, "filters": [
-        "Filter 1: ON HPQ Fc 45 Hz Q 0.70",
-        "Filter 2: ON LSC Fc 120 Hz Gain 17.0 dB Q 0.70",
-        "Filter 3: ON PK Fc 72 Hz Gain 5.5 dB Q 0.90",
+        "Filter 1: ON HPQ Fc 39 Hz Q 0.70",
+        "Filter 2: ON LSC Fc 110 Hz Gain 16.5 dB Q 0.70",
+        "Filter 3: ON PK Fc 69 Hz Gain 6.5 dB Q 1.20",
         "Filter 4: ON PK Fc 500 Hz Gain -3.0 dB Q 0.60",
         "Filter 5: ON PK Fc 3000 Hz Gain 4.0 dB Q 0.70",
         "Filter 6: ON HSC Fc 7000 Hz Gain 6.5 dB Q 0.70"

@@ -87,6 +87,14 @@ func selfTest() -> Bool {
     expect(abs(qToOctaves(1.4142) - 1) < 0.01, "Q 1.414 = 1 octave")
     expect(abs(qToOctaves(graphicQ) - 0.5) < 0.01, "graphic band Q = 0.5 octave")
 
+    let idle = AppProcess(id: 12, pid: 123, bundle: "helper", playing: false)
+    let active = AppProcess(id: 13, pid: 124, bundle: "helper", playing: true)
+    expect(!Pipeline.needsTap(idle, bundles: [nil, "helper"], ids: [11]), "idle helpers never interrupt playback")
+    expect(Pipeline.needsTap(active, bundles: [nil], ids: []), "first active app with saved volume needs routing")
+    if #available(macOS 26, *) {
+        expect(!Pipeline.needsTap(active, bundles: [nil, "helper"], ids: [11]), "replacing a helper keeps audio and voice buffers running")
+    }
+
     let flat = Preset(name: "t", bands: [Band(kind: .peak, freq: 1000, gain: 0, q: 1)])
     expect(abs(responseDB(flat, at: 1000, fs: 48000)) < 1e-6, "0 dB peak is flat")
     let peak = Preset(name: "t", bands: [Band(kind: .peak, freq: 1000, gain: 6, q: 1)])
@@ -245,6 +253,21 @@ func selfTest() -> Bool {
         let pure: [Float] = vocals ? [1, 2, 0, 0] : [0, 0, 3, 4]
         expect(Array(bins.prefix(4)) == pure && bins[vocals ? 4 : 6] < 0.0001 && bins.suffix(2) == [0, 0],
                "stem selection preserves isolated bins and suppresses leakage (vocals: \(vocals))")
+    }
+    if let switching = try? VoiceStage(level: 1, sampleRate: 44100, threaded: false, split: { l, r, vocals in
+        vocals ? (l, r) : (r, l)
+    }) {
+        var l = [Float](repeating: 0.25, count: 441), r = l, continuous = true
+        for block in 0..<350 {
+            if block == 150 { switching.select(level: -1) }
+            for i in l.indices { l[i] = 0.25; r[i] = 0.5 }
+            switching.process(l: &l, r: &r, frames: l.count)
+            switching.work()
+            if block >= 100 { continuous = continuous && l.allSatisfy { $0 >= 0.249 && $0 <= 0.501 } }
+            if block == 140 { continuous = continuous && l[0] == 0.25 }
+        }
+        expect(continuous && l[0] == 0.5 && switching.missed.load(ordering: .relaxed) == 0,
+               "switching voice stems keeps the delay full without gaps")
     }
     if let stalled = try? VoiceStage(level: -1, sampleRate: 44100, threaded: false, split: { l, r, _ in (l, r) }) {
         var l = [Float](repeating: 0.5, count: stalled.delay + 512), r = l

@@ -107,14 +107,31 @@ final class Pipeline {
         var custom: [String: [AudioObjectID]] = [:]
         for p in processes where appVolumes[p.bundle] != nil { custom[p.bundle, default: []].append(p.id) }
 
-        let excluded = [own] + custom.values.flatMap { $0 }
-        try addTap(CATapDescription(stereoGlobalTapButExcludeProcesses: excluded),
-                   bundle: nil, gain: 1)
-        for (bundle, objs) in custom.sorted(by: { $0.key < $1.key }) where taps.count < Self.maxTaps {
-            try addTap(CATapDescription(stereoMixdownOfProcesses: objs),
-                       bundle: bundle, gain: appVolumes[bundle] ?? 1)
+        // Only exclude apps we can actually route. On macOS 26+ Core Audio can follow
+        // replacement helpers itself, without tearing down the device and the voice delay.
+        let routes = custom.keys.sorted().prefix(Self.maxTaps - 1)
+        let global = CATapDescription(stereoGlobalTapButExcludeProcesses: [own] + routes.flatMap { custom[$0]! })
+        if #available(macOS 26, *) {
+            global.bundleIDs = Array(routes)
+            global.isProcessRestoreEnabled = true
+        }
+        try addTap(global, bundle: nil, gain: 1)
+        for bundle in routes {
+            let objs = custom[bundle]!
+            let tap = CATapDescription(stereoMixdownOfProcesses: objs)
+            if #available(macOS 26, *) {
+                tap.bundleIDs = [bundle]
+                tap.isProcessRestoreEnabled = true
+            }
+            try addTap(tap, bundle: bundle, gain: appVolumes[bundle] ?? 1)
             tappedProcesses.formUnion(objs)
         }
+    }
+
+    static func needsTap(_ process: AppProcess, bundles: [String?], ids: Set<AudioObjectID>) -> Bool {
+        guard process.playing, !ids.contains(process.id) else { return false }
+        if #available(macOS 26, *), bundles.contains(process.bundle) { return false }
+        return bundles.count < maxTaps || bundles.contains(process.bundle)
     }
 
     private func addTap(_ d: CATapDescription, bundle: String?, gain: Float) throws {
@@ -231,6 +248,7 @@ final class Pipeline {
     // MARK: Live
 
     func apply(_ p: Preset) {
+        if let level = p.voice { voice?.select(level: level) }
         eq.play(p)
         if p.room != lastRoom {
             lastRoom = p.room

@@ -153,7 +153,7 @@ final class VoiceStage {
     /// Frames muted: the network was late or failed.
     let missed = Atomic<Int>(0)
 
-    private let vocals: Bool
+    private let vocals: Atomic<Bool>
     private let split: Split
     private let size: Int, window: Int, step: Int, ahead: Int, fade: Int
     private let music: [UnsafeMutablePointer<Float>], stem: [UnsafeMutablePointer<Float>] // delay lines, left and right
@@ -164,7 +164,7 @@ final class VoiceStage {
 
     /// level: 1 leaves only the voice, -1 only the music. `split` returns the requested stem in 2 s of 44.1 kHz stereo.
     init(level: Float, sampleRate fs: Double, threaded: Bool = true, split: @escaping Split) throws {
-        vocals = level > 0
+        vocals = Atomic(level > 0)
         self.split = split
         delay = Int(fs * Self.latency)
         window = Int(fs * 2)
@@ -199,7 +199,7 @@ final class VoiceStage {
         let t = Thread { [self] in // holds self until stop()
             while running.load(ordering: .acquiring) {
                 wake.wait()
-                work()
+                autoreleasepool { work() }
             }
         }
         t.qualityOfService = .userInteractive
@@ -212,6 +212,9 @@ final class VoiceStage {
         running.store(false, ordering: .releasing)
         wake.signal()
     }
+
+    /// Keep the delay lines full. The next prediction crossfades into the requested stem.
+    func select(level: Float) { vocals.store(level > 0, ordering: .relaxed) }
 
     /// IO thread, in place.
     func process(l: UnsafeMutablePointer<Float>, r: UnsafeMutablePointer<Float>, frames: Int) {
@@ -260,7 +263,7 @@ final class VoiceStage {
     }
 
     private func isolate(_ x: [[Float]]) throws -> [[Float]] {
-        let a = try resample(x, down, VoiceModel.length), v = try split(a[0], a[1], vocals)
+        let a = try resample(x, down, VoiceModel.length), v = try split(a[0], a[1], vocals.load(ordering: .relaxed))
         return try resample([v.0, v.1], up, window)
     }
 

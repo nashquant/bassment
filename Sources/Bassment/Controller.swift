@@ -204,7 +204,7 @@ final class Controller: ObservableObject {
         let before = effective, wasFlat = flat
         settings.style = id
         let after = effective
-        if after.plugins.map(\.id) != before.plugins.map(\.id) || after.voice != before.voice || flat != wasFlat { rebuild() }
+        if after.plugins.map(\.id) != before.plugins.map(\.id) || (after.voice == nil) != (before.voice == nil) || flat != wasFlat { rebuild() }
     }
 
     /// Copies the current curve into a new editable style.
@@ -575,7 +575,7 @@ final class Controller: ObservableObject {
             return
         }
         // An app with a custom volume started playing after the last build: give it its own tap.
-        if processes.contains(where: { settings.appVolumes[$0.bundle] != nil && !p.tappedProcesses.contains($0.id) }) {
+        if processes.contains(where: { settings.appVolumes[$0.bundle] != nil && Pipeline.needsTap($0, bundles: p.tapBundles, ids: p.tappedProcesses) }) {
             rebuild()
         }
     }
