@@ -3,22 +3,15 @@
   "graphic": { "freqs": [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "q": 2.87 },
   "genres": [
     { "id": "flat", "name": "Flat", "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-    { "id": "superBass", "name": "Super Bass", "preamp": -3, "filters": [
-        "Filter 1: ON HPQ Fc 39 Hz Q 0.70",
-        "Filter 2: ON LSC Fc 110 Hz Gain 16.5 dB Q 0.70",
-        "Filter 3: ON PK Fc 69 Hz Gain 6.5 dB Q 1.20",
-        "Filter 4: ON PK Fc 500 Hz Gain -3.0 dB Q 0.60",
+    { "id": "superBass", "name": "Super Bass", "preamp": 0, "filters": [
+        "Filter 1: ON HPQ Fc 44 Hz Q 0.70",
+        "Filter 2: ON LSC Fc 120 Hz Gain 12.0 dB Q 0.70",
+        "Filter 3: ON PK Fc 72 Hz Gain 4.0 dB Q 1.00",
+        "Filter 4: ON PK Fc 440 Hz Gain -1.5 dB Q 0.70",
         "Filter 5: ON PK Fc 3000 Hz Gain 4.0 dB Q 0.70",
         "Filter 6: ON HSC Fc 7000 Hz Gain 6.5 dB Q 0.70"
     ] },
-    { "id": "dance2", "name": "Dance", "preamp": 1.8, "filters": [
-        "Filter 1: ON HPQ Fc 33 Hz Q 0.70",
-        "Filter 2: ON LSC Fc 135 Hz Gain 9.2 dB Q 0.70",
-        "Filter 3: ON PK Fc 65 Hz Gain 2.8 dB Q 0.90",
-        "Filter 4: ON PK Fc 370 Hz Gain -4.0 dB Q 0.70",
-        "Filter 5: ON PK Fc 2500 Hz Gain 5.0 dB Q 0.60",
-        "Filter 6: ON HSC Fc 7500 Hz Gain 4.5 dB Q 0.70"
-    ] },
+    { "id": "dance2", "name": "Dance", "gains": [7.14, 13.1, 9.98, 0, 3.84, 7.3, 10.3, 9.08, 7.18, 0] },
     { "id": "club", "name": "Club", "preamp": 2, "filters": [
         "Filter 1: ON HPQ Fc 33 Hz Q 0.70",
         "Filter 2: ON LSC Fc 115 Hz Gain 9.8 dB Q 0.70",

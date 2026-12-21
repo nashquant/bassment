@@ -213,11 +213,29 @@ func selfTest() -> Bool {
     expect(sharp[44100...].max()! < 1e-3 && zip(change, plain).suffix(22050).allSatisfy { abs($0 - $1) < 1e-3 },
            "changing presets does not click and ends on the new one")
 
-    let quiet = [Float](repeating: 0, count: StyleModel.styles.count)
-    func reading(_ s: [String: Float]) -> [Float] { zip(quiet, StyleModel.styles).map { s[$1.name] ?? $0 } }
-    expect(StyleModel.styles.allSatisfy { s in Genre.visible.contains { $0.id == s.preset } }, "every style has a preset that is in the list")
+    func reading(_ scores: [String: Float], beat: Bool = false) -> StyleModel.Reading {
+        .init(scores: StyleModel.styles.map { scores[$0.name] ?? 0 }, danceBeat: beat)
+    }
+    expect(StyleModel.styles.allSatisfy { s in s.name == "Ambient" || Genre.visible.contains { $0.id == s.preset } }, "mapped styles use visible presets")
     let hum = (0..<441000).map { sinf(Float($0 % 44100) / 44100 * 2 * .pi * 50) * 0.1 }
     expect((try? StyleModel().styles(in: hum, fs: 44100)) == .some(nil), "style model loads and does not take a hum for music")
+    expect(Genre.find("dance2")?.gains == Genre.find("dance")?.gains, "Dance uses the original ten-band curve")
+    var intro = StylePicker()
+    intro.hear(reading(["Ambient": 0.8, "Classical": 0.2]))
+    expect(intro.preset == nil, "ambient intro does not select Classical")
+    intro.hear(reading(["Ambient": 0.8, "House": 0.2], beat: true))
+    expect(intro.preset == "club", "ambient texture with a dance beat selects Club")
+    intro.hear(reading(["Classical": 0.95]))
+    expect(intro.preset == "club", "one classical reading cannot switch the preset")
+    intro.hear(reading(["Classical": 0.95]))
+    expect(intro.preset == "classic", "confirmed classical music can switch the preset")
+    intro.hear(reading(["House": 0.31, "Dance": 0.16, "Disco": 0.15, "Latin": 0.14, "Pop": 0.1], beat: true))
+    expect(intro.preset == "club" && intro.style == "House", "a house beat beats the grouped dance tags")
+    let kick = (0..<320000).map { i -> Float in
+        let t = Float(i % 16000) / 32000
+        return sin(2 * .pi * 65 * t) * exp(-25 * t)
+    }
+    expect(StyleModel.hasDanceBeat(kick) && !StyleModel.hasDanceBeat(Array(hum.prefix(320000))), "repeating kick versus steady bass")
     var picker = StylePicker()
     picker.hear(nil)
     expect(picker.preset == nil, "auto preset: no music, no choice")
