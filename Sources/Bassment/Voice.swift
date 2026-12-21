@@ -18,6 +18,7 @@ final class VoiceModel {
     private let model: MLModel
     private let input: MLMultiArray
     private let stft = STFT()
+    private let inferenceLock = NSLock()
 
     /// Loaded once and kept: every change of output or app volume builds a new pipeline.
     static func shared() throws -> VoiceModel {
@@ -53,6 +54,9 @@ final class VoiceModel {
     }
 
     func run(_ l: [Float], _ r: [Float]) throws -> ([Float], [Float]) {
+        // A previous preset can still be finishing a prediction on the shared scratch buffers.
+        inferenceLock.lock()
+        defer { inferenceLock.unlock() }
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { p, _ in
             stft.forward(l, into: p.baseAddress!, ear: 0)
             stft.forward(r, into: p.baseAddress!, ear: 1)
@@ -214,7 +218,7 @@ final class VoiceStage {
 
     /// One run when a step is complete. It keeps everything since the last run, so a late run loses nothing by itself.
     func work() {
-        while written.load(ordering: .acquiring) >= next {
+        while running.load(ordering: .acquiring), written.load(ordering: .acquiring) >= next {
             let newest = written.load(ordering: .acquiring), end = newest - ahead
             next = (newest / step + 1) * step
             var x = [[Float](repeating: 0, count: window), [Float](repeating: 0, count: window)]

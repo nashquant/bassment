@@ -15,7 +15,13 @@ struct AppRow: Identifiable {
 
 @MainActor
 final class Controller: ObservableObject {
-    @Published var settings: Settings { didSet { settingsChanged() } }
+    @Published var settings: Settings {
+        didSet {
+            settingsChanged()
+            // Both windows share this controller. Start or stop once, even if a view disappears.
+            if settings.enabled != oldValue.enabled { rebuild() }
+        }
+    }
     @Published private(set) var outputName = "—"
     @Published private(set) var outputUID = ""
     /// Volume of the current output device; nil when the device has no volume control.
@@ -181,7 +187,16 @@ final class Controller: ObservableObject {
     /// The user picks a preset: from here on the app stops picking.
     func selectStyle(_ id: String) {
         settings.autoPreset = false
-        use(id)
+        if !settings.enabled {
+            settings.style = id
+            if !flat { settings.enabled = true }
+        } else if settings.style == id {
+            if !flat && !rebuilding && (pipeline == nil || pipeline?.failedPlugins.contains("voice model") == true) {
+                rebuild()
+            }
+        } else {
+            use(id)
+        }
     }
 
     private func use(_ id: String) {
@@ -205,7 +220,8 @@ final class Controller: ObservableObject {
             p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.curve, voice: g.voice)
         }
         settings.presets.append(p)
-        selectStyle("custom:\(p.id.uuidString)")
+        settings.autoPreset = false
+        use("custom:\(p.id.uuidString)")
     }
 
     func deleteCustom() {
@@ -355,6 +371,9 @@ final class Controller: ObservableObject {
         do {
             let p = try await Pipeline.make(output: CA.defaultOutput, preset: effective, appVolumes: settings.appVolumes,
                                             processes: processes, analyzer: analyzer)
+            // Live changes made while make() was suspended had no pipeline to update.
+            p.apply(effective)
+            for (bundle, gain) in settings.appVolumes { p.setGain(bundle: bundle, gain) }
             pipeline = p
             sampleRate = p.sampleRate
             status = p.failedPlugins.isEmpty ? "Active" : "Failed to load: \(p.failedPlugins.joined(separator: ", "))"

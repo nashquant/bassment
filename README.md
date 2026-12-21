@@ -7,6 +7,7 @@ on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 - Bass / Mid / Treble controls (±24 dB; double-click resets) on top of any preset except Flat, which plays with no
   EQ at all (no tone controls, no auto mode, no headphone correction). On macOS, Flat is the same as off: app volumes
   do not apply either.
+- On macOS, choosing a preset other than Flat turns the equalizer on, even if you pick the same preset again.
 - Auto preset (macOS): a small neural network recognizes the style of the music and picks one of the presets. It listens
   to the last 10 s on this Mac, nothing leaves it. Speech and pauses change nothing; picking a preset yourself turns it off.
 - Preset and sliders are global; each output device (soundbar, headphones, …) is detected and gets its own correction automatically.

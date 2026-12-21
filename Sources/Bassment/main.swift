@@ -156,6 +156,21 @@ func selfTest() -> Bool {
         let off = c.effective
         c.settings.style = "rock"
         expect(off.bands.isEmpty && off.preamp == 0 && c.effective.bands.count == 11, "Flat applies no EQ: no sliders, no device correction")
+        c.settings.enabled = false
+        c.settings.autoPreset = true
+        c.selectStyle("flat")
+        expect(!c.settings.enabled && !c.settings.autoPreset, "Flat leaves the engine off")
+        for (id, voice) in [("dance2", nil), ("vocalOnly", Float(1)), ("noVocals", Float(-1))] {
+            c.settings.enabled = false
+            c.selectStyle(id)
+            let first = c.settings.enabled && c.settings.style == id && c.effective.voice == voice
+            c.settings.enabled = false
+            c.selectStyle(id)
+            expect(first && c.settings.enabled && c.effective.voice == voice, "selecting or reselecting \(id) from Off enables its effect")
+        }
+        c.settings.enabled = false
+        c.customize()
+        expect(!c.settings.enabled, "editing a copy does not start playback")
     }
 
     // Two presets with other filters, tones through the real EQ units: the change must not click and must end on the new preset.
