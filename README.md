@@ -12,8 +12,9 @@ on Windows it listens to a silent pass-through output (see [Windows](#windows)).
   to the last 10 s on this Mac, nothing leaves it. Speech and pauses change nothing; picking a preset yourself turns it off.
 - Preset and sliders are global; each output device (soundbar, headphones, …) is detected and gets its own correction automatically.
 - AutoEQ headphone correction, on automatically when a profile exists (Powerbeats Pro 2 built in; import any `ParametricEQ.txt`).
-- Vocal Only leaves just the singer, No Vocals just the music (macOS only). A neural network (Mel-Band RoFormer) splits
-  them on the GPU. It delays the sound by 1 s: fine for music, out of sync in videos. The first use
+- Vocal Only isolates the singer and No Vocals isolates the backing track (macOS only). A neural network (Mel-Band RoFormer) splits
+  them on the GPU. Some bleed is possible. Late predictions cause brief silence instead of playing the full mix.
+  The original mix plays while the model is unavailable. Separation delays the sound by 1 s: fine for music, out of sync in videos. The first use
   downloads the voice model (200 MB, from this repository's releases) to `~/Library/Application Support/Bassment/`.
 - Advanced: editable parametric presets, simulated rooms (reverb), Audio Unit plugins, per-app volume.
 - A peak limiter at the end of the chain. "Avoid clipping" (off by default) lowers the volume by the largest boost.
