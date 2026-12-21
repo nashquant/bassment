@@ -172,7 +172,7 @@ final class Controller: ObservableObject {
             p = settings.presets[i]
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(id: Genre.ownerID, name: g.name, preamp: g.preamp ?? 0, bands: g.bands, voice: g.voice)
+            p = Preset(id: Genre.ownerID, name: g.name, preamp: g.preamp ?? 0, bands: g.bands, adaptiveBass: g.id == "superBass", voice: g.voice)
             gains = g.gains ?? gains
         }
         let a = settings.auto ? auto : AutoEQ()
@@ -180,7 +180,10 @@ final class Controller: ObservableObject {
         gains = zip(gains, offsets).map { $0 + $1 }
         let correction = d.kind == .headphones && d.correctionOn ? d.correction : []
         p.bands = Array((correction + graphicBands(gains) + p.bands.filter(\.on)).prefix(maxBands))
-        if settings.avoidClipping { p.preamp = min(p.preamp, 0) + autoPreamp(p.bands) }
+        if settings.avoidClipping {
+            p.adaptiveBass = false
+            p.preamp = min(p.preamp, 0) + autoPreamp(p.bands)
+        }
         return p
     }
 
@@ -217,7 +220,7 @@ final class Controller: ObservableObject {
             p.name += " copy"
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.curve, voice: g.voice)
+            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.curve, adaptiveBass: g.id == "superBass", voice: g.voice)
         }
         settings.presets.append(p)
         settings.autoPreset = false

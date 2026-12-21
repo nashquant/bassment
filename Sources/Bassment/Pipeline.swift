@@ -41,6 +41,7 @@ final class Pipeline {
     private let gains = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
     private let engine = AVAudioEngine()
     private let eq = EQStage()
+    private lazy var bass = BassStage(rate: sampleRate)
     private let reverb = AVAudioUnitReverb()
     private var voice: VoiceStage?
     var lateVoice: Int { voice?.missed.load(ordering: .relaxed) ?? 0 } // frames played without their split
@@ -239,7 +240,7 @@ final class Pipeline {
 
     private func startIO(analyzer: Analyzer) throws {
         let render = engine.manualRenderingBlock
-        let tapCount = taps.count, gains = self.gains, inB = inBuf, outB = outBuf, voice = self.voice
+        let tapCount = taps.count, gains = self.gains, inB = inBuf, outB = outBuf, voice = self.voice, bass = self.bass
         let ring = analyzer.ring, head = analyzer.head, maxFrames = Self.maxFrames
         let L = inB[0].mData!.assumingMemoryBound(to: Float.self)
         let R = inB[1].mData!.assumingMemoryBound(to: Float.self)
@@ -255,6 +256,7 @@ final class Pipeline {
             // The analyzer sees the music before voice and EQ: the graph shows the source, auto mode judges the source.
             Analyzer.write(ring: ring, head: head, l: L, r: R, frames: frames)
             voice?.process(l: L, r: R, frames: frames)
+            bass.process(L, R, frames: frames)
             let bytes = UInt32(frames * 4)
             for i in 0..<2 {
                 inB[i].mDataByteSize = bytes
@@ -274,13 +276,14 @@ final class Pipeline {
 
     func apply(_ p: Preset) {
         if let level = p.voice { voice?.select(level: level) }
+        bass.setActive(p.adaptiveBass == true)
         eq.play(p)
         if p.room != lastRoom {
             lastRoom = p.room
             if let r = p.room.preset { reverb.loadFactoryPreset(r) }
         }
         reverb.bypass = p.room == .off
-        reverb.wetDryMix = p.roomMix
+        reverb.wetDryMix = p.room == .off ? 0 : p.roomMix
         for (id, unit) in plugins {
             unit.auAudioUnit.shouldBypassEffect = !(p.plugins.first { $0.id == id }?.on ?? true)
         }

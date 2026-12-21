@@ -182,7 +182,7 @@ func selfTest() -> Bool {
     }
 
     // Two presets with other filters, tones through the real EQ units: the change must not click and must end on the new preset.
-    func tones(from a: Preset, to b: Preset) -> [Float] {
+    func tones(from a: Preset, to b: Preset, impulse: Bool = false) -> [Float] {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!, n = 441
         let engine = AVAudioEngine(), eq = EQStage(threaded: false)
         let src = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 441)!, dst = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 441)!
@@ -197,7 +197,8 @@ func selfTest() -> Bool {
         for block in 0..<300 {
             if block == 150 { eq.play(b) }
             for i in 0..<n {
-                let s = Double(t + i) / 44100 * 2 * .pi, x = Float(0.1 * sin(s * 55) + 0.05 * sin(s * 220))
+                let s = Double(t + i) / 44100 * 2 * .pi
+                let x: Float = impulse ? (t + i == 44100 ? 0.01 : 0) : Float(0.1 * sin(s * 55) + 0.05 * sin(s * 220))
                 src.floatChannelData![0][i] = x; src.floatChannelData![1][i] = x
             }
             t += n
@@ -219,7 +220,30 @@ func selfTest() -> Bool {
     expect(StyleModel.styles.allSatisfy { s in s.name == "Ambient" || Genre.visible.contains { $0.id == s.preset } }, "mapped styles use visible presets")
     let hum = (0..<441000).map { sinf(Float($0 % 44100) / 44100 * 2 * .pi * 50) * 0.1 }
     expect((try? StyleModel().styles(in: hum, fs: 44100)) == .some(nil), "style model loads and does not take a hum for music")
-    expect(Genre.find("dance2")?.gains == Genre.find("dance")?.gains, "Dance uses the original ten-band curve")
+    let dance = curve("dance2")
+    let response = tones(from: dance, to: dance, impulse: true)
+    func energy(_ samples: ArraySlice<Float>) -> Float { samples.reduce(0) { $0 + $1 * $1 } }
+    let total = energy(response[...])
+    expect(total > 0 && energy(response[46305...]) < total * 1e-5, "Dance tail after 50 ms is below -50 dB")
+    for rate in [44100, 48000] {
+        func boost(_ amplitude: Float, _ hz: Float) -> Float {
+            let stage = BassStage(rate: Double(rate))
+            stage.setActive(true)
+            let x = (0..<rate).map { amplitude * sinf(Float($0) * 2 * .pi * hz / Float(rate)) }
+            var l = x, r = x
+            stage.process(&l, &r, frames: rate)
+            let gain = energy(l[(rate / 2)...]) / energy(x[(rate / 2)...])
+            stage.setActive(false)
+            stage.process(&l, &r, frames: rate)
+            l = x; r = x
+            stage.process(&l, &r, frames: rate)
+            guard l == x, r == x else { return -1 }
+            return gain
+        }
+        let lean = boost(0.02, 74), loud = boost(0.8, 74)
+        expect(lean > 2 && loud > 1 && loud < 1.2 && abs(boost(0.1, 2000) - 1) < 0.02,
+               "adaptive bass at \(rate) Hz backs off on loud bass and leaves mids intact")
+    }
     var intro = StylePicker()
     intro.hear(reading(["Ambient": 0.8, "Classical": 0.2]))
     expect(intro.preset == nil, "ambient intro does not select Classical")

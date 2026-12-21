@@ -99,6 +99,7 @@ struct Preset: Codable, Hashable, Identifiable {
     var room: Room = .off
     var roomMix: Float = 20
     var plugins: [Plugin] = []
+    var adaptiveBass: Bool?
     var voice: Float?   // see VoiceStage: 1 leaves only the voice, -1 only the music. Optional, so older settings still load
 }
 

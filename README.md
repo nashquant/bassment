@@ -4,6 +4,8 @@ System-wide EQ for macOS and Windows. No driver: on macOS it uses Core Audio pro
 on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
 - 10-band graphic EQ with one-click presets (Super Bass, Soul, Dance, Club, Hip-Hop, Rock, Jazz, …).
+- Dance uses broad filters for a shorter bass decay. Super Bass adds more punch around 88 Hz.
+  On macOS, Super Bass also adapts to the bass level in the track. "Avoid clipping" disables this extra boost.
 - Bass / Mid / Treble controls (±24 dB; double-click resets) on top of any preset except Flat, which plays with no
   EQ at all (no tone controls, no auto mode, no headphone correction). On macOS, Flat is the same as off: app volumes
   do not apply either.
@@ -21,7 +23,7 @@ on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
 ```
 apps ─► taps (global + one per app with custom volume) ─► aggregate device ─► IOProc
-IOProc ─► voice split (two presets only) ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
+IOProc ─► optional voice split ─► optional adaptive bass ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
 ```
 
 ## Use

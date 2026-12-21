@@ -1,3 +1,4 @@
+import Synchronization
 import Accelerate
 import BassmentCore
 import CoreAudio
@@ -197,5 +198,54 @@ struct AutoEQ: Codable {
         samples = Int(a.samples)
         bass = a.bass
         treble = a.treble
+    }
+}
+
+// A broad 74 Hz band in parallel with the dry signal, before the EQ and limiter.
+// A single envelope keeps the stereo image stable. Only the audio callback owns the filter state.
+final class BassStage {
+    private let active = Atomic<Bool>(false)
+    private let b, a1, a2, attack, release, ramp: Float
+    private var left = State(), right = State()
+    private var envelope: Float = 0, mix: Float = 0
+
+    private struct State {
+        var s1: Float = 0, s2: Float = 0
+
+        mutating func filter(_ x: Float, _ b: Float, _ a1: Float, _ a2: Float) -> Float {
+            let y = b * x + s1
+            s1 = s2 - a1 * y
+            s2 = -b * x - a2 * y
+            return y
+        }
+    }
+
+    init(rate: Double) {
+        let w = 2 * Double.pi * 74 / rate
+        let alpha = sin(w) / (2 * 0.85)
+        b = Float(alpha / (1 + alpha))
+        a1 = Float(-2 * cos(w) / (1 + alpha))
+        a2 = Float((1 - alpha) / (1 + alpha))
+        attack = Float(1 - exp(-1 / (rate * 0.008)))
+        release = Float(1 - exp(-1 / (rate * 0.16)))
+        ramp = Float(1 / (rate * 0.04))
+    }
+
+    func setActive(_ on: Bool) { active.store(on, ordering: .relaxed) }
+
+    func process(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int) {
+        let on = active.load(ordering: .relaxed)
+        guard on || mix > 0 else { return }
+        for i in 0..<frames {
+            let lo = left.filter(l[i], b, a1, a2), ro = right.filter(r[i], b, a1, a2)
+            let peak = max(abs(lo), abs(ro))
+            envelope += (peak - envelope) * (peak > envelope ? attack : release)
+            mix = on ? min(1, mix + ramp) : max(0, mix - ramp)
+            // Up to 4 dB on lean passages. Back off as the bass approaches full scale.
+            let amount = mix * 0.58 / (1 + 40 * envelope * envelope)
+            l[i] += lo * amount
+            r[i] += ro * amount
+        }
+        if !on && mix == 0 { left = State(); right = State(); envelope = 0 }
     }
 }
