@@ -574,10 +574,7 @@ final class Controller: ObservableObject {
             }
             return
         }
-        // An app with a custom volume started playing after the last build: give it its own tap.
-        if processes.contains(where: { settings.appVolumes[$0.bundle] != nil && Pipeline.needsTap($0, bundles: p.tapBundles, ids: p.tappedProcesses) }) {
-            rebuild()
-        }
+        if !settings.appVolumes.isEmpty && !p.refreshRoutes(processes, volumes: settings.appVolumes) { rebuild() }
     }
 
     private func settingsChanged() {

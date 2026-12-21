@@ -134,6 +134,31 @@ final class Pipeline {
         return bundles.count < maxTaps || bundles.contains(process.bundle)
     }
 
+    // Core Audio restores a replacement after exit, but can miss a second simultaneous helper.
+    // Update existing descriptions in place so the aggregate device and delay lines survive.
+    func refreshRoutes(_ processes: [AppProcess], volumes: [String: Float]) -> Bool {
+        tappedProcesses.formIntersection(processes.map(\.id))
+        let pending = processes.filter { $0.playing && volumes[$0.bundle] != nil && !tappedProcesses.contains($0.id) }
+        if pending.contains(where: { Self.needsTap($0, bundles: tapBundles, ids: tappedProcesses) }) { return false }
+        guard #available(macOS 26, *) else { return true }
+        for process in pending {
+            guard let index = tapBundles.firstIndex(of: process.bundle) else { continue }
+            for tap in [taps[0], taps[index]] {
+                var address = CA.addr(kAudioTapPropertyDescription)
+                var description: Unmanaged<CATapDescription>?
+                var size = UInt32(MemoryLayout.size(ofValue: description))
+                guard AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &description) == noErr,
+                      let d = description?.takeRetainedValue() else { return false }
+                if d.processes.contains(process.id) { continue }
+                d.processes = d.processes + [process.id]
+                var ref = Unmanaged.passUnretained(d)
+                guard AudioObjectSetPropertyData(tap, &address, 0, nil, size, &ref) == noErr else { return false }
+            }
+            tappedProcesses.insert(process.id)
+        }
+        return true
+    }
+
     private func addTap(_ d: CATapDescription, bundle: String?, gain: Float) throws {
         d.name = "Bassment"
         d.isPrivate = true
