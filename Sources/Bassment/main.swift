@@ -156,6 +156,21 @@ func selfTest() -> Bool {
         let off = c.effective
         c.settings.style = "rock"
         expect(off.bands.isEmpty && off.preamp == 0 && c.effective.bands.count == 11, "Flat applies no EQ: no sliders, no device correction")
+        c.settings.enabled = false
+        c.settings.autoPreset = true
+        c.selectStyle("flat")
+        expect(!c.settings.enabled && !c.settings.autoPreset, "Flat leaves the engine off")
+        for (id, voice) in [("dance2", nil), ("vocalOnly", Float(1)), ("noVocals", Float(-1))] {
+            c.settings.enabled = false
+            c.selectStyle(id)
+            let first = c.settings.enabled && c.settings.style == id && c.effective.voice == voice
+            c.settings.enabled = false
+            c.selectStyle(id)
+            expect(first && c.settings.enabled && c.effective.voice == voice, "selecting or reselecting \(id) from Off enables its effect")
+        }
+        c.settings.enabled = false
+        c.customize()
+        expect(!c.settings.enabled, "editing a copy does not start playback")
     }
 
     // Two presets with other filters, tones through the real EQ units: the change must not click and must end on the new preset.
@@ -209,7 +224,10 @@ func selfTest() -> Bool {
 
     // A fake network that calls everything voice: "only voice" gives the music back, later; "no voice" gives silence.
     for (level, fs) in [(Float(1), 44100.0), (-1, 44100), (1, 48000)] {
-        guard let v = try? VoiceStage(level: level, sampleRate: fs, threaded: false, split: { ($0, $1) }) else { expect(false, "voice stage loads"); break }
+        guard let v = try? VoiceStage(level: level, sampleRate: fs, threaded: false, split: { l, r, vocals in
+            let silence = [Float](repeating: 0, count: l.count)
+            return vocals ? (l, r) : (silence, silence)
+        }) else { expect(false, "voice stage loads"); break }
         let n = Int(fs * 3) / 512 * 512, src = (0..<n).map { sinf(Float($0) * 0.05) * 0.3 }
         var l = src, r = src.map { -$0 / 2 }
         l.withUnsafeMutableBufferPointer { a in r.withUnsafeMutableBufferPointer { b in
@@ -219,6 +237,20 @@ func selfTest() -> Bool {
         expect(v.missed.load(ordering: .relaxed) == 0
                && (v.delay..<n).allSatisfy { abs(l[$0] - k * src[$0 - v.delay]) < 1e-3 && abs(r[$0] + k * src[$0 - v.delay] / 2) < 1e-3 },
                "voice stage at \(Int(fs)) Hz: \(level > 0 ? "only voice" : "no voice") stays in step, nothing missed")
+    }
+    for vocals in [true, false] {
+        var bins: [Float] = [1, 2, 0, 0, 0.01, 0, 1, 0, 0, 0]
+        let mix: [Float] = [1, 2, 3, 4, 1.01, 0, 1.01, 0, 0, 0]
+        mix.withUnsafeBufferPointer { VoiceModel.selectStem(&bins, mix: $0, vocals: vocals) }
+        let pure: [Float] = vocals ? [1, 2, 0, 0] : [0, 0, 3, 4]
+        expect(Array(bins.prefix(4)) == pure && bins[vocals ? 4 : 6] < 0.0001 && bins.suffix(2) == [0, 0],
+               "stem selection preserves isolated bins and suppresses leakage (vocals: \(vocals))")
+    }
+    if let stalled = try? VoiceStage(level: -1, sampleRate: 44100, threaded: false, split: { l, r, _ in (l, r) }) {
+        var l = [Float](repeating: 0.5, count: stalled.delay + 512), r = l
+        stalled.process(l: &l, r: &r, frames: stalled.delay + 512)
+        expect(stalled.missed.load(ordering: .relaxed) == 512 && l.allSatisfy { $0 == 0 } && r.allSatisfy { $0 == 0 },
+               "No Vocals never plays the original mix when prediction is late")
     }
     let spectrum = STFT(), tone = (0..<VoiceModel.length).map { sinf(Float($0) * 0.05) * 0.3 + sinf(Float($0) * 1.1) * 0.1 }
     var bins = [Float](repeating: 0, count: STFT.bins * 2 * STFT.frames * 2)

@@ -18,6 +18,7 @@ final class VoiceModel {
     private let model: MLModel
     private let input: MLMultiArray
     private let stft = STFT()
+    private let inferenceLock = NSLock()
 
     /// Loaded once and kept: every change of output or app volume builds a new pipeline.
     static func shared() throws -> VoiceModel {
@@ -49,10 +50,13 @@ final class VoiceModel {
         model = try MLModel(contentsOf: Self.file, configuration: c)
         input = try MLMultiArray(shape: [1, NSNumber(value: STFT.bins * 2), NSNumber(value: STFT.frames), 2], dataType: .float32)
         let silence = [Float](repeating: 0, count: Self.length)
-        _ = try run(silence, silence) // the first run is slow
+        _ = try run(silence, silence, true) // the first run is slow
     }
 
-    func run(_ l: [Float], _ r: [Float]) throws -> ([Float], [Float]) {
+    func run(_ l: [Float], _ r: [Float], _ vocals: Bool) throws -> ([Float], [Float]) {
+        // A previous preset can still be finishing a prediction on the shared scratch buffers.
+        inferenceLock.lock()
+        defer { inferenceLock.unlock() }
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { p, _ in
             stft.forward(l, into: p.baseAddress!, ear: 0)
             stft.forward(r, into: p.baseAddress!, ear: 1)
@@ -60,7 +64,24 @@ final class VoiceModel {
         let out = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["spectrum": input]))
         guard let voice = out.featureValue(for: "voice")?.multiArrayValue else { throw CAError(what: "voice model output", code: 0) }
         return MLShapedArray<Float>(converting: voice).withUnsafeShapedBufferPointer { p, _, _ in
-            (stft.inverse(p.baseAddress!, ear: 0), stft.inverse(p.baseAddress!, ear: 1))
+            var stem = Array(p)
+            input.withUnsafeBufferPointer(ofType: Float.self) { mix in
+                Self.selectStem(&stem, mix: mix, vocals: vocals)
+            }
+            return (stft.inverse(stem, ear: 0), stft.inverse(stem, ear: 1))
+        }
+    }
+
+    /// Suppress bins dominated by the unwanted source. Scale both components equally to preserve phase.
+    static func selectStem(_ voice: inout [Float], mix: UnsafeBufferPointer<Float>, vocals: Bool) {
+        for i in stride(from: 0, to: voice.count, by: 2) {
+            let vr = voice[i], vi = voice[i + 1]
+            let br = mix[i] - vr, bi = mix[i + 1] - vi
+            let v = vr * vr + vi * vi, b = br * br + bi * bi
+            let (keep, reject) = vocals ? (v, b) : (b, v)
+            let gain = keep / (keep + 0.1 * reject + 1e-20)
+            voice[i] = gain * (vocals ? vr : br)
+            voice[i + 1] = gain * (vocals ? vi : bi)
         }
     }
 }
@@ -123,27 +144,27 @@ final class STFT {
 /// Keeps only the voice, or only the music, before the EQ. The audio thread just writes to and reads from delay lines;
 /// a second thread runs the network about three times a second on the last 2 s. Delays the sound by `delay` frames.
 final class VoiceStage {
-    typealias Split = ([Float], [Float]) throws -> ([Float], [Float])
+    typealias Split = ([Float], [Float], Bool) throws -> ([Float], [Float])
     /// Seconds. Covers the look-ahead (0.1), the wait for the next run (0.35) and the run itself (~0.16 on an M6); the rest
     /// is for a GPU shared with other apps, where one run was seen to take 0.45.
     static let latency = 1.0
 
     let delay: Int
-    /// Frames played without their voice split: the network was late or failed.
+    /// Frames muted: the network was late or failed.
     let missed = Atomic<Int>(0)
 
-    private let level: Float
+    private let vocals: Bool
     private let split: Split
     private let size: Int, window: Int, step: Int, ahead: Int, fade: Int
-    private let music: [UnsafeMutablePointer<Float>], voice: [UnsafeMutablePointer<Float>] // delay lines, left and right
+    private let music: [UnsafeMutablePointer<Float>], stem: [UnsafeMutablePointer<Float>] // delay lines, left and right
     private let written = Atomic<Int>(0), ready = Atomic<Int>(0), running = Atomic<Bool>(true)
     private let wake = DispatchSemaphore(value: 0)
     private var next: Int, kept = 0 // the next run starts at `next`; the voice is done up to `kept`
     private let down: AVAudioConverter?, up: AVAudioConverter?
 
-    /// level: 1 leaves only the voice, -1 only the music. `split` returns the voice in 2 s of 44.1 kHz stereo.
+    /// level: 1 leaves only the voice, -1 only the music. `split` returns the requested stem in 2 s of 44.1 kHz stereo.
     init(level: Float, sampleRate fs: Double, threaded: Bool = true, split: @escaping Split) throws {
-        self.level = level
+        vocals = level > 0
         self.split = split
         delay = Int(fs * Self.latency)
         window = Int(fs * 2)
@@ -159,7 +180,7 @@ final class VoiceStage {
             return p
         }
         music = [line(), line()]
-        voice = [line(), line()]
+        stem = [line(), line()]
         if fs == VoiceModel.rate {
             (down, up) = (nil, nil)
         } else {
@@ -185,7 +206,7 @@ final class VoiceStage {
         t.start()
     }
 
-    deinit { (music + voice).forEach { $0.deallocate() } }
+    deinit { (music + stem).forEach { $0.deallocate() } }
 
     func stop() {
         running.store(false, ordering: .releasing)
@@ -195,17 +216,16 @@ final class VoiceStage {
     /// IO thread, in place.
     func process(l: UnsafeMutablePointer<Float>, r: UnsafeMutablePointer<Float>, frames: Int) {
         let start = written.load(ordering: .relaxed), done = ready.load(ordering: .acquiring)
-        let dry = 1 - max(level, 0)
         var late = 0
         for i in 0..<frames {
             let w = (start + i) % size, at = start + i - delay
             music[0][w] = l[i]
             music[1][w] = r[i]
             guard at >= 0 else { l[i] = 0; r[i] = 0; continue }
-            let p = at % size, k = at < done ? level : 0
-            if at >= done { late += 1 }
-            l[i] = dry * music[0][p] + k * voice[0][p]
-            r[i] = dry * music[1][p] + k * voice[1][p]
+            guard at < done else { late += 1; l[i] = 0; r[i] = 0; continue }
+            let p = at % size
+            l[i] = stem[0][p]
+            r[i] = stem[1][p]
         }
         if late > 0 { missed.add(late, ordering: .relaxed) }
         written.store(start + frames, ordering: .releasing)
@@ -214,7 +234,7 @@ final class VoiceStage {
 
     /// One run when a step is complete. It keeps everything since the last run, so a late run loses nothing by itself.
     func work() {
-        while written.load(ordering: .acquiring) >= next {
+        while running.load(ordering: .acquiring), written.load(ordering: .acquiring) >= next {
             let newest = written.load(ordering: .acquiring), end = newest - ahead
             next = (newest / step + 1) * step
             var x = [[Float](repeating: 0, count: window), [Float](repeating: 0, count: window)]
@@ -223,14 +243,14 @@ final class VoiceStage {
             var from = max(kept - fade, 0)
             let oldest = newest - window + ahead // before this, the run has too little music around it
             if from < oldest {
-                for i in from..<(oldest + fade) { voice[0][i % size] = 0; voice[1][i % size] = 0 }
+                for i in from..<(oldest + fade) { stem[0][i % size] = 0; stem[1][i % size] = 0 }
                 from = oldest
             }
             for e in 0..<2 {
                 for i in from..<end {
                     let s = v[e][window - newest + i], k = i - from
-                    if k < fade && from > 0 { voice[e][i % size] += Float(k) / Float(fade) * s } else {
-                        voice[e][i % size] = i >= end - fade ? Float(end - i) / Float(fade) * s : s
+                    if k < fade && from > 0 { stem[e][i % size] += Float(k) / Float(fade) * s } else {
+                        stem[e][i % size] = i >= end - fade ? Float(end - i) / Float(fade) * s : s
                     }
                 }
             }
@@ -240,7 +260,7 @@ final class VoiceStage {
     }
 
     private func isolate(_ x: [[Float]]) throws -> [[Float]] {
-        let a = try resample(x, down, VoiceModel.length), v = try split(a[0], a[1])
+        let a = try resample(x, down, VoiceModel.length), v = try split(a[0], a[1], vocals)
         return try resample([v.0, v.1], up, window)
     }
 

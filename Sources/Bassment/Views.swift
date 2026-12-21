@@ -67,7 +67,6 @@ struct PowerSwitch: View {
     var body: some View {
         Toggle("Equalizer", isOn: $c.settings.enabled)
             .toggleStyle(SmallSwitch())
-            .onChange(of: c.settings.enabled) { c.rebuild() }
             .help(c.settings.enabled ? "Turn the equalizer off" : "Turn the equalizer on")
     }
 }
@@ -206,7 +205,7 @@ struct QuickView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(c.styleName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(c.settings.enabled ? c.styleName : "Off · \(c.styleName)").font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Spacer()
                 PowerSwitch(c: c)
             }
@@ -395,7 +394,7 @@ struct PresetRow: View {
     @LocalState private var hover = false
 
     var body: some View {
-        let selected = c.settings.style == id
+        let selected = c.settings.enabled && c.settings.style == id
         Button { c.selectStyle(id) } label: {
             HStack(spacing: 10) {
                 PresetThumb(c: c, id: id, selected: selected)
