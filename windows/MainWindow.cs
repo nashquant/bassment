@@ -52,6 +52,7 @@ public sealed class MainWindow : Window
     readonly ComboBox sinkBox = new() { Width = 330 }, outputBox = new() { Width = 330 }, themeBox = new() { Width = 170 };
     readonly CheckBox autostart = new() { Content = "Start with Windows (in the tray)", Margin = new Thickness(0, 8, 0, 0) };
     readonly CheckBox soundsEq = new() { Content = "Apply the equalizer to these sounds", Margin = new Thickness(0, 8, 0, 0) };
+    readonly CheckBox keepOnTop = new() { Content = "Keep this window on top", Margin = new Thickness(0, 8, 0, 0) };
     readonly CheckBox lowDelay = new() { Content = "Low delay", Margin = new Thickness(0, 8, 0, 0) };
     readonly TextBlock lowDelayNote = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(24, 2, 0, 0) };
     readonly Expander setup;
@@ -191,6 +192,7 @@ public sealed class MainWindow : Window
         p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = { Fixed("Play on", 90), outputBox } });
         p.Children.Add(lowDelay);
         p.Children.Add(Tint(lowDelayNote, Dim));
+        p.Children.Add(keepOnTop);
         p.Children.Add(autostart);
         return p;
     }
@@ -243,6 +245,9 @@ public sealed class MainWindow : Window
         };
         soundsEq.Click += (_, _) => c.SetSoundsThroughEq(soundsEq.IsChecked == true);
         lowDelay.Click += (_, _) => c.SetLowDelay(lowDelay.IsChecked == true);
+        void OnTop(object o, RoutedEventArgs e) { if (!updating) c.Change(s => s.KeepOnTop = keepOnTop.IsChecked == true); }
+        keepOnTop.Checked += OnTop; // not Click: screen readers switch a checkbox without one
+        keepOnTop.Unchecked += OnTop;
         autostart.Click += (_, _) => { Autostart.Set(autostart.IsChecked == true); autostartOn = Autostart.IsOn; };
     }
 
@@ -337,6 +342,7 @@ public sealed class MainWindow : Window
             FillDevices(sinkBox, sinks, s.Sink);
             FillDevices(outputBox, c.OutputChoices(), c.OutputId);
             autostart.IsChecked = autostartOn;
+            keepOnTop.IsChecked = Topmost = s.KeepOnTop;
             lowDelay.IsChecked = s.LowDelay;
             soundsEq.IsChecked = s.SoundsThroughEq;
             lowDelayNote.Text = s.LowDelay && c.Pipeline != null && !c.LowDelayActive

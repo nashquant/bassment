@@ -98,6 +98,7 @@ public sealed class Settings
     public string SleepSound { get; set; } = "brown";
     public float SleepLevel { get; set; } = 0.5f;
     public int SleepMinutes { get; set; } = 60;             // 0 = no timer
+    public bool KeepOnTop { get; set; }                     // the main window stays above other windows
 
     // Windows only.
     public string Theme { get; set; } = "system";           // "system" (follow Windows), "dark" or "light"
