@@ -185,9 +185,16 @@ func selfTest() -> Bool {
         eq.play(a)
         for block in 0..<300 {
             if block == 150 { eq.play(b) }
-            var l = (0..<n).map { i -> Float in
-                let t = block * n + i, s = Double(t) / 44100 * 2 * .pi
-                return impulse ? (t == 44100 ? 0.01 : 0) : Float(0.1 * sin(s * 55) + 0.05 * sin(s * 220))
+            var l = [Float](repeating: 0, count: n)
+            for i in 0..<n {
+                let t = block * n + i
+                if impulse {
+                    l[i] = t == 44100 ? 0.01 : 0
+                } else {
+                    let s: Double = Double(t) / 44100 * 2 * Double.pi
+                    let low: Double = 0.1 * sin(s * 55), high: Double = 0.05 * sin(s * 220)
+                    l[i] = Float(low + high)
+                }
             }
             var r = l
             eq.process(&l, &r, frames: n)
@@ -197,8 +204,14 @@ func selfTest() -> Bool {
     }
     func curve(_ id: String) -> Preset { let g = Genre.find(id)!; return Preset(name: "", preamp: g.preamp ?? 0, bands: g.curve) }
     let change = tones(from: curve("rnb"), to: curve("superBass")), plain = tones(from: curve("superBass"), to: curve("superBass"))
-    let sharp = zip(zip(change, change.dropFirst()), zip(change.dropFirst(2), change.dropFirst(3))).map { abs($1.1 - 3 * $1.0 + 3 * $0.1 - $0.0) }
-    expect(sharp[44100...].max()! < 1e-3 && zip(change, plain).suffix(22050).allSatisfy { abs($0 - $1) < 1e-3 },
+    var sharp: Float = 0 // third difference: next to nothing for low tones, large at a jump
+    for i in 44100..<(change.count - 3) {
+        let ends: Float = change[i + 3] - change[i], middle: Float = change[i + 1] - change[i + 2]
+        sharp = max(sharp, abs(ends + 3 * middle))
+    }
+    var gap: Float = 0
+    for i in (change.count - 22050)..<change.count { gap = max(gap, abs(change[i] - plain[i])) }
+    expect(sharp < 1e-3 && gap < 1e-3,
            "changing presets does not click and ends on the new one")
 
     func reading(_ scores: [String: Float], beat: Bool = false) -> StyleModel.Reading {

@@ -10,6 +10,9 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- From .NET 11 on, WPF does not start from inside a single file ("BadImageFormatException: DirectWriteForwarder.dll"):
+         there the exe unpacks itself to a temporary folder the first time it runs. -->
+    <IncludeAllContentForSelfExtract Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(BundledNETCoreAppTargetFrameworkVersion)', '11.0'))">true</IncludeAllContentForSelfExtract>
     <DebugType>embedded</DebugType>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <UseWPF>true</UseWPF>
