@@ -74,6 +74,7 @@ public static class Program
             Item(c.Sleeping ? $"Stop {sound}" : $"Play {sound}", c.ToggleSleep, c.Sleeping);
             menu.Items.Add(new WF.ToolStripSeparator());
             Item("Open Bassment", window.ShowFront);
+            Item("Keep on top", () => c.Change(s => s.KeepOnTop = !s.KeepOnTop), c.S.KeepOnTop);
             Item("Quit", Quit);
             e.Cancel = false;
         };
@@ -273,7 +274,7 @@ public static class SelfTest
                && back.Bass == 4 && back.Style == "bassBooster" && back.Devices["id"].CorrectionOn
                && back.Devices["id"].Kind == OutputKind.headphones, "settings JSON round trip");
         var partial = Settings.Parse("{\"appVolumes\":{\"a\":0.3}}");
-        Expect(partial.AppVolumes["a"] == 0.3f && partial.Enabled && !partial.AvoidClipping && partial.Style == "flat"
+        Expect(partial.AppVolumes["a"] == 0.3f && partial.Enabled && !partial.AvoidClipping && !partial.KeepOnTop && partial.Style == "flat"
                && partial.Favorites.SequenceEqual(new[] { "superBass", "rnb", "dance2", "club", "rock", "rnb2", "vocalBooster" })
                && partial.Favorites.All(f => Genre.Find(f) != null), "missing settings fields fall back to defaults");
         // A settings.json written by the Mac app loads as is.

@@ -146,6 +146,7 @@ struct Settings: Codable {
     var sleepSound = SleepSound.brown.rawValue
     var sleepLevel: Float = 0.5
     var sleepMinutes = 60                      // 0 = no timer
+    var keepOnTop = false                      // the main window stays above other windows
 
     init() {}
 
@@ -169,6 +170,7 @@ struct Settings: Codable {
         sleepSound = try c.decodeIfPresent(String.self, forKey: .sleepSound) ?? SleepSound.brown.rawValue
         sleepLevel = try c.decodeIfPresent(Float.self, forKey: .sleepLevel) ?? 0.5
         sleepMinutes = try c.decodeIfPresent(Int.self, forKey: .sleepMinutes) ?? 60
+        keepOnTop = try c.decodeIfPresent(Bool.self, forKey: .keepOnTop) ?? false
     }
 
     static var url: URL {

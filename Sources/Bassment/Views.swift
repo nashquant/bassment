@@ -29,6 +29,10 @@ struct BassmentApp: App {
         .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed) // start quietly in the menu bar (login item)
         .restorationBehavior(.disabled)      // and do not reopen a window left open at quit
+        .windowLevel(c.settings.keepOnTop ? .floating : .normal)
+        .commands {
+            CommandGroup(before: .windowArrangement) { Toggle("Keep on Top", isOn: $c.settings.keepOnTop) }
+        }
         MenuBarExtra {
             QuickView(c: c)
         } label: {
