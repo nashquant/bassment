@@ -1,0 +1,40 @@
+# Builds both apps and runs their self-tests, so a change to the shared core cannot break the other one.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: macOS
+    runs-on: macos-26 # the taps use macOS 26 API when it is there, so its SDK is needed to build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift --version
+      - run: swift build -c release
+      - run: .build/release/Bassment --selftest
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash # waits for the app and passes its exit code on; PowerShell does neither for a windowed app
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v5
+      - run: dotnet --version
+      - run: dotnet publish -c Release -o build
+      - run: ./build/Bassment.exe --selftest | cat
