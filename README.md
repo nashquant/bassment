@@ -23,7 +23,7 @@ on Windows it listens to a silent pass-through output (see [Windows](#windows)).
 
 ```
 apps ─► taps (global + one per app with custom volume) ─► aggregate device ─► IOProc
-IOProc ─► optional voice split ─► optional adaptive bass ─► AVAudioEngine (manual render): EQ → plugins → room → limiter ─► default output
+IOProc ─► optional voice split ─► optional adaptive bass ─► EQ ─► AVAudioEngine (manual render): plugins → room → limiter ─► default output
 ```
 
 ## Use
@@ -47,13 +47,13 @@ What is plain arithmetic, and so the same on every platform, exists once in `cor
 
 - `core/presets.json`: the graphic EQ's bands, the one-click presets and the known headphone corrections.
   Add or change a preset here and both apps have it.
-- `core/src`, `core/include/bassment_core.h`: a small C library (C99, only `<math.h>`) with the filter
-  formulas and the EQ curve, the AutoEQ file parser, auto mode and the sleep-sound generators.
+- `core/src`, `core/include/bassment_core.h`: a small C library (C99, only `<math.h>`) with the
+  equalizer (its filters, the fade between presets and the curve that is drawn), the adaptive bass, the AutoEQ
+  file parser, auto mode and the sleep-sound generators.
 
 The macOS app builds the library as a Swift package target and imports it (`import BassmentCore`). The Windows
 app builds it into `bassment_core.dll` and calls it from C#. Capture, playback, devices and the UI stay in each
-app, as do the things only Windows needs to compute itself (its filters run in C#, with the core's coefficients;
-on the Mac, Apple's EQ unit does the filtering).
+app, as do the room effect and the limiter: Apple's own on the Mac, plain C# on Windows.
 
 ## Windows
 
@@ -116,13 +116,11 @@ What differs from the Mac app:
 - App volume uses Windows' own per-app volume on the pass-through device, keyed by process name.
 - No Vocal Only or No Vocals: the voice model runs only in the Mac app.
 - No Audio Unit plugins. Rooms use a built-in Freeverb, not Apple's reverb, so they sound different.
-- The EQ uses the RBJ filters the graph draws, so the curve shown is the curve applied.
 
 ## Known limits
 
 - Ad hoc signature: each new build asks for the audio-capture permission again.
 - Do not run another system-wide EQ at the same time: Bassment refuses to start while a known one is open.
-- The drawn curve uses RBJ formulas; AVAudioUnitEQ may differ slightly.
 - A plugin that does not accept stereo Float32 can crash the app when the chain is built.
 
 See NOTICE for third-party data.

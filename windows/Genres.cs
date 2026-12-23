@@ -41,7 +41,7 @@ public sealed class PresetData
 /// Hidden: left out of the preset grid, still works for whoever saved it.
 /// Voice: needs the voice model, which only the Mac app runs, so these presets are left out of the grid here too.
 public sealed record Genre(string Id, string Name, float[]? Gains = null, string[]? Filters = null, float Preamp = 0,
-                           float? Voice = null, bool Hidden = false)
+                           float? Voice = null, bool Hidden = false, bool AdaptiveBass = false)
 {
     public static float[] Freqs => PresetData.Shared.Graphic.Freqs;
     public static float GraphicQ => PresetData.Shared.Graphic.Q;

@@ -20,17 +20,6 @@ enum FilterKind: String, Codable, CaseIterable, Identifiable {
     }
     var hasGain: Bool { [.peak, .lowShelf, .highShelf].contains(self) }
     var hasQ: Bool { [.peak, .bandPass, .notch].contains(self) }
-    var av: AVAudioUnitEQFilterType {
-        switch self {
-        case .peak: .parametric
-        case .lowShelf: .lowShelf
-        case .highShelf: .highShelf
-        case .lowPass: .lowPass
-        case .highPass: .highPass
-        case .bandPass: .bandPass
-        case .notch: .bandStop
-        }
-    }
 }
 
 struct Band: Codable, Hashable, Identifiable {

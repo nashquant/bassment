@@ -1,11 +1,11 @@
 /* Bassment core: the parts of Bassment that are plain arithmetic and are the same on every platform.
  *
- * The macOS app (Swift) and the Windows app (C#) both call this library, so the filter maths, the
+ * The macOS app (Swift) and the Windows app (C#) both call this library, so the equalizer, the
  * headphone-correction parser, auto mode and the sleep sounds exist once. Everything that talks to
  * the operating system (capture, playback, devices, UI) stays in each app.
  *
- * C99, no dependencies beyond <math.h>. Nothing here allocates except bm_sound_new, and nothing
- * takes a lock, so every function but bm_sound_new / bm_sound_free may be called on an audio thread.
+ * C99, no dependencies beyond <math.h>. Nothing here allocates except the bm_..._new
+ * functions, and nothing takes a lock, so all but bm_..._new / bm_..._free may be called on an audio thread.
  * The built-in presets are data, not code: see presets.json next to this folder.
  */
 #ifndef BASSMENT_CORE_H
@@ -59,8 +59,32 @@ BM_API double bm_response_db(const bm_band *bands, int32_t n, float preamp, doub
 /* Negative gain (dB) that keeps the curve's highest point at 0 dB, so boosts never clip. */
 BM_API float bm_auto_preamp(const bm_band *bands, int32_t n);
 
-/* Q to bandwidth in octaves (Apple's AVAudioUnitEQ takes octaves). */
-BM_API float bm_q_to_octaves(float q);
+/* ---- The equalizer that runs on the audio ---- */
+
+/* The preset's filters, in series, exactly as bm_response_db draws them. A change of preset never clicks:
+ * the new filters run beside the old ones and the output fades over (60 ms after 60 ms of settling; 20 ms
+ * when only values changed, as with a slider). A change that comes during a fade waits; the newest wins. */
+typedef struct bm_eq bm_eq;
+
+BM_API bm_eq *bm_eq_new(double fs); /* no bands: leaves the sound alone */
+BM_API void bm_eq_free(bm_eq *eq);
+
+/* At most BM_MAX_BANDS bands, preamp in dB. May run while another thread is in bm_eq_process, but not from
+ * two threads at once. Before the first bm_eq_process it takes effect at once, without a fade. */
+BM_API void bm_eq_set(bm_eq *eq, const bm_band *bands, int32_t n, float preamp);
+
+/* In place. */
+BM_API void bm_eq_process(bm_eq *eq, float *left, float *right, int32_t frames);
+
+/* A broad lift around 74 Hz, in front of the equalizer: up to 4 dB on lean passages, backing off as the
+ * bass nears full scale. One envelope for both sides keeps the stereo image stable. Starts switched off;
+ * switching glides over 40 ms and may come from another thread. */
+typedef struct bm_adaptive_bass bm_adaptive_bass;
+
+BM_API bm_adaptive_bass *bm_adaptive_bass_new(double fs);
+BM_API void bm_adaptive_bass_free(bm_adaptive_bass *bass);
+BM_API void bm_adaptive_bass_set(bm_adaptive_bass *bass, int32_t on);
+BM_API void bm_adaptive_bass_process(bm_adaptive_bass *bass, float *left, float *right, int32_t frames); /* in place */
 
 /* ---- Headphone correction (AutoEQ) ---- */
 

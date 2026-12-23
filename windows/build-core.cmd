@@ -18,14 +18,14 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
 where cl >nul 2>nul || goto other
 
 :msvc
-cl /nologo /O2 /MT /W3 /LD /DBM_BUILD_DLL /I"%CORE%\include" "%CORE%\src\curve.c" "%CORE%\src\sounds.c" /Fo"%OUT%\\" /Fe"%OUT%\bassment_core.dll" /link /NOLOGO /IMPLIB:"%OUT%\bassment_core.lib"
+cl /nologo /O2 /MT /W3 /LD /DBM_BUILD_DLL /I"%CORE%\include" "%CORE%\src\curve.c" "%CORE%\src\eq.c" "%CORE%\src\sounds.c" /Fo"%OUT%\\" /Fe"%OUT%\bassment_core.dll" /link /NOLOGO /IMPLIB:"%OUT%\bassment_core.lib"
 exit /b %errorlevel%
 
 :other
 where clang >nul 2>nul && set "CC=clang"
 if not defined CC where gcc >nul 2>nul && set "CC=gcc"
 if not defined CC goto none
-%CC% -O2 -shared -DBM_BUILD_DLL -I"%CORE%\include" "%CORE%\src\curve.c" "%CORE%\src\sounds.c" -o "%OUT%\bassment_core.dll"
+%CC% -O2 -shared -DBM_BUILD_DLL -I"%CORE%\include" "%CORE%\src\curve.c" "%CORE%\src\eq.c" "%CORE%\src\sounds.c" -o "%OUT%\bassment_core.dll"
 exit /b %errorlevel%
 
 :none

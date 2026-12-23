@@ -96,12 +96,6 @@ float bm_auto_preamp(const bm_band *bands, int32_t n)
     return (float)-(peak < 24 ? peak : 24);
 }
 
-float bm_q_to_octaves(float q)
-{
-    double x = 2 / log(2.0) * asinh(1 / (2 * (q > 0.1f ? (double)q : 0.1)));
-    return (float)clampd(x, 0.05, 5);
-}
-
 /* ---- Headphone correction (AutoEQ) ---- */
 
 /* A whole token as a number, whatever the C locale is. Returns 0 if it is not one. */

@@ -64,10 +64,12 @@ public sealed class Preset
     public List<Band> Bands { get; set; } = new();
     public Room Room { get; set; } = Room.off;
     public float RoomMix { get; set; } = 20;
+    public bool? AdaptiveBass { get; set; } // lifts lean bass, backs off on loud bass; see bm_adaptive_bass
 
     public Preset Clone() => new()
     {
         Id = Id, Name = Name, Preamp = Preamp, Bands = Bands.Select(b => b.Clone()).ToList(), Room = Room, RoomMix = RoomMix,
+        AdaptiveBass = AdaptiveBass,
     };
 }
 
