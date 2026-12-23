@@ -33,7 +33,16 @@ static class Core
     [DllImport(Lib)] public static extern void bm_biquad(in BmBand band, double fs, [Out] double[] out5);
     [DllImport(Lib)] public static extern double bm_response_db(BmBand[] bands, int n, float preamp, double f, double fs);
     [DllImport(Lib)] public static extern float bm_auto_preamp(BmBand[] bands, int n);
-    [DllImport(Lib)] public static extern float bm_q_to_octaves(float q);
+
+    [DllImport(Lib)] public static extern IntPtr bm_eq_new(double fs);
+    [DllImport(Lib)] public static extern void bm_eq_free(IntPtr eq);
+    [DllImport(Lib)] public static extern void bm_eq_set(IntPtr eq, BmBand[] bands, int n, float preamp);
+    [DllImport(Lib)] public static extern void bm_eq_process(IntPtr eq, [In, Out] float[] left, [In, Out] float[] right, int frames);
+    [DllImport(Lib)] public static extern IntPtr bm_adaptive_bass_new(double fs);
+    [DllImport(Lib)] public static extern void bm_adaptive_bass_free(IntPtr bass);
+    [DllImport(Lib)] public static extern void bm_adaptive_bass_set(IntPtr bass, int on);
+    [DllImport(Lib)] public static extern void bm_adaptive_bass_process(IntPtr bass, [In, Out] float[] left, [In, Out] float[] right, int frames);
+
     [DllImport(Lib)] public static extern int bm_parse_autoeq([MarshalAs(UnmanagedType.LPUTF8Str)] string text, [Out] BmBand[] bands, int max);
     [DllImport(Lib)] public static extern int bm_balance(float[] mags, int bins, double fs, out float low, out float high);
     [DllImport(Lib)] public static extern void bm_auto_update(ref BmAuto state, float low, float high, float dt);

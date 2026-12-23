@@ -153,7 +153,7 @@ public sealed class Pipeline : IWaveProvider, IDisposable
     WasapiCapture capture;
     WasapiOut? output;
     readonly Analyzer analyzer;
-    readonly EqChain eq = new();
+    readonly EqChain eq;
     readonly Reverb reverb;
     readonly Limiter limiter;
     readonly int inChannels, outChannels;
@@ -193,6 +193,7 @@ public sealed class Pipeline : IWaveProvider, IDisposable
         bits = 32;
         (int outRate, outChannels) = Devices.FloatFormat(mix, Devices.Name(device));
         SampleRate = outRate;
+        eq = new EqChain(outRate);
         reverb = new Reverb(outRate);
         limiter = new Limiter(outRate);
         Apply(preset);
@@ -257,7 +258,7 @@ public sealed class Pipeline : IWaveProvider, IDisposable
 
     public void Apply(Preset p)
     {
-        eq.Set(p, SampleRate);
+        eq.Set(p);
         reverb.Set(p.Room, p.RoomMix);
     }
 

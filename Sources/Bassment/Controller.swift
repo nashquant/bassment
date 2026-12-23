@@ -172,7 +172,7 @@ final class Controller: ObservableObject {
             p = settings.presets[i]
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(id: Genre.ownerID, name: g.name, preamp: g.preamp ?? 0, bands: g.bands, adaptiveBass: g.id == "superBass", voice: g.voice)
+            p = Preset(id: Genre.ownerID, name: g.name, preamp: g.preamp ?? 0, bands: g.bands, adaptiveBass: g.adaptiveBass, voice: g.voice)
             gains = g.gains ?? gains
         }
         let a = settings.auto ? auto : AutoEQ()
@@ -220,7 +220,7 @@ final class Controller: ObservableObject {
             p.name += " copy"
         } else {
             let g = Genre.find(settings.style) ?? Genre.all[0]
-            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.curve, adaptiveBass: g.id == "superBass", voice: g.voice)
+            p = Preset(name: "My \(g.name)", preamp: g.preamp ?? 0, bands: g.curve, adaptiveBass: g.adaptiveBass, voice: g.voice)
         }
         settings.presets.append(p)
         settings.autoPreset = false

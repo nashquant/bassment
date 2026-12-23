@@ -33,7 +33,7 @@ struct PresetData: Decodable {
 
 // MARK: - Graphic EQ
 
-/// 10 AVAudioUnitEQ .parametric bands, bandwidth 0.5 octave, no global gain compensation.
+/// 10 peak bands, bandwidth 0.5 octave, no global gain compensation.
 let graphicFreqs: [Float] = PresetData.shared.graphic.freqs
 let graphicQ: Float = PresetData.shared.graphic.q // 2.87 = 0.5 octave
 
@@ -54,6 +54,7 @@ struct Genre: Identifiable, Decodable {
     let filters: [String]?   // AutoEQ lines, for curves the graphic EQ cannot draw
     let preamp: Float?
     let voice: Float?        // see Preset.voice
+    let adaptiveBass: Bool?  // see BassStage
     let hidden: Bool? // true: left out of the preset grid, still works for whoever saved it
 
     /// Owner ID for the pipeline when a built-in preset (which has no plugins) is active.

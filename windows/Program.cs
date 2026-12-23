@@ -228,8 +228,8 @@ public static class SelfTest
         float PeakOf(float[] x, int from) => x.Skip(from).Max(Math.Abs);
         foreach (var (f, expected) in new[] { (1000.0, 6.0), (100.0, Curve.ResponseDb(P(0, new Band(FilterKind.peak, 1000, 6, 1)), 100, 48000)) })
         {
-            var eq = new EqChain();
-            eq.Set(P(0, new Band(FilterKind.peak, 1000, 6, 1)), 48000);
+            var eq = new EqChain(48000);
+            eq.Set(P(0, new Band(FilterKind.peak, 1000, 6, 1)));
             float[] l = Sine(f, 48000, 48000, 0.1f), r = (float[])l.Clone();
             eq.Process(l, r, l.Length);
             double db = 20 * Math.Log10(PeakOf(l, 24000) / 0.1);
@@ -366,18 +366,18 @@ public static class SelfTest
             // smooth low tone is tiny, so a click stands out.
             const int n = 480;
             float[] a = new float[n], b = new float[n];
-            Preset Of(Genre g) => new() { Preamp = g.Preamp, Bands = g.Id == "flat" ? new() : g.Gains != null ? Genre.GraphicBands(g.Gains) : g.Bands };
+            Preset Of(Genre g) => new() { Preamp = g.Preamp, AdaptiveBass = g.AdaptiveBass, Bands = g.Id == "flat" ? new() : g.Gains != null ? Genre.GraphicBands(g.Gains) : g.Bands };
             // Plays 0.75 s, makes the changes 10 ms apart, plays on; returns how far the bend exceeds that of the calm parts.
             double Jump(Preset from, params Preset[] to)
             {
-                var eq = new EqChain();
+                var eq = new EqChain(48000);
                 var room = new Reverb(48000);
                 double x1 = 0, x2 = 0, calm = 0, moving = 0;
-                eq.Set(from, 48000);
+                eq.Set(from);
                 room.Set(from.Room, from.RoomMix);
                 for (int block = 0; block < 150; block++)
                 {
-                    if (block >= 75 && block - 75 < to.Length) { var p = to[block - 75]; eq.Set(p, 48000); room.Set(p.Room, p.RoomMix); }
+                    if (block >= 75 && block - 75 < to.Length) { var p = to[block - 75]; eq.Set(p); room.Set(p.Room, p.RoomMix); }
                     for (int i = 0; i < n; i++) a[i] = b[i] = 0.2f * MathF.Sin(2 * MathF.PI * 55 * ((block * n + i + 137) % 48000) / 48000f);
                     eq.Process(a, b, n);
                     room.Process(a, b, n);
@@ -403,15 +403,39 @@ public static class SelfTest
             double into = Jump(new Preset(), hall), outOf = Jump(hall, new Preset());
             Expect(into < 0.001 && outOf < 0.001, $"switching the room does not click ({into:0.00000}, {outOf:0.00000})");
 
+            // The adaptive bass of Super Bass, with the checks of the Mac app's self-test.
+            foreach (int rate in new[] { 44100, 48000 })
+            {
+                double Lift(float amplitude, float hz)
+                {
+                    var stage = new EqChain(rate);
+                    float[] x = Enumerable.Range(0, rate).Select(i => amplitude * MathF.Sin(i * 2 * MathF.PI * hz / rate)).ToArray();
+                    double Energy(float[] v) => v.Skip(rate / 2).Sum(q => (double)q * q);
+                    stage.Set(new Preset { AdaptiveBass = true });
+                    float[] c1 = (float[])x.Clone(), c2 = (float[])x.Clone();
+                    stage.Process(c1, c2, rate);
+                    double lift = Energy(c1) / Energy(x);
+                    stage.Set(new Preset());
+                    stage.Process(c1, c2, rate);
+                    c1 = (float[])x.Clone(); c2 = (float[])x.Clone();
+                    stage.Process(c1, c2, rate);
+                    return c1.SequenceEqual(x) && c2.SequenceEqual(x) ? lift : -1;
+                }
+                double lean = Lift(0.02f, 74), loud = Lift(0.8f, 74);
+                Expect(lean > 2 && loud > 1 && loud < 1.2 && Math.Abs(Lift(0.1f, 2000) - 1) < 0.02,
+                       $"adaptive bass at {rate} Hz backs off on loud bass and leaves mids intact");
+            }
+            Expect(Genre.All.Where(g => g.AdaptiveBass).Select(g => g.Id).SequenceEqual(new[] { "superBass" }), "Super Bass has the adaptive bass");
+
             // After the fade the new preset is what plays, exactly.
-            var faded = new EqChain();
-            var direct = new EqChain();
-            faded.Set(Of(listed[1]), 48000);
-            direct.Set(Of(listed[2]), 48000);
+            var faded = new EqChain(48000);
+            var direct = new EqChain(48000);
+            faded.Set(Of(listed[1]));
+            direct.Set(Of(listed[2]));
             float gap = 0;
             for (int block = 0; block < 300; block++)
             {
-                if (block == 20) faded.Set(Of(listed[2]), 48000);
+                if (block == 20) faded.Set(Of(listed[2]));
                 float[] c1 = new float[n], c2 = new float[n], d1 = new float[n], d2 = new float[n];
                 for (int i = 0; i < n; i++) c1[i] = c2[i] = d1[i] = d2[i] = 0.1f * MathF.Sin(2 * MathF.PI * 55 * ((block * n + i) % 48000) / 48000f);
                 faded.Process(c1, c2, n);

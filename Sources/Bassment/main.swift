@@ -76,16 +76,13 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
 }
 BassmentApp.main()
 
-/// Checks the pure logic: Q conversion, EQ curve math, tap mixing, settings round trip.
+/// Checks the pure logic: EQ curve math, tap mixing, settings round trip.
 func selfTest() -> Bool {
     var ok = true
     func expect(_ cond: Bool, _ what: String) {
         print(cond ? "ok   \(what)" : "FAIL \(what)")
         ok = ok && cond
     }
-
-    expect(abs(qToOctaves(1.4142) - 1) < 0.01, "Q 1.414 = 1 octave")
-    expect(abs(qToOctaves(graphicQ) - 0.5) < 0.01, "graphic band Q = 0.5 octave")
 
     let idle = AppProcess(id: 12, pid: 123, bundle: "helper", playing: false)
     let active = AppProcess(id: 13, pid: 124, bundle: "helper", playing: true)
@@ -181,30 +178,20 @@ func selfTest() -> Bool {
         expect(!c.settings.enabled, "editing a copy does not start playback")
     }
 
-    // Two presets with other filters, tones through the real EQ units: the change must not click and must end on the new preset.
+    // Two presets with other filters, tones through the EQ: the change must not click and must end on the new preset.
     func tones(from a: Preset, to b: Preset, impulse: Bool = false) -> [Float] {
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!, n = 441
-        let engine = AVAudioEngine(), eq = EQStage(threaded: false)
-        let src = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 441)!, dst = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 441)!
-        src.frameLength = 441; dst.frameLength = 441
-        var t = 0, y: [Float] = [], err: OSStatus = 0
-        try! engine.enableManualRenderingMode(.realtime, format: fmt, maximumFrameCount: 441)
-        _ = engine.inputNode.setManualRenderingInputPCMFormat(fmt) { _ in UnsafePointer(src.audioBufferList) }
-        engine.connect(eq.connect(in: engine, format: fmt), to: engine.mainMixerNode, format: fmt)
-        engine.prepare()
+        let eq = EQStage(rate: 44100), n = 441
+        var y: [Float] = []
         eq.play(a)
-        try! engine.start()
         for block in 0..<300 {
             if block == 150 { eq.play(b) }
-            for i in 0..<n {
-                let s = Double(t + i) / 44100 * 2 * .pi
-                let x: Float = impulse ? (t + i == 44100 ? 0.01 : 0) : Float(0.1 * sin(s * 55) + 0.05 * sin(s * 220))
-                src.floatChannelData![0][i] = x; src.floatChannelData![1][i] = x
+            var l = (0..<n).map { i -> Float in
+                let t = block * n + i, s = Double(t) / 44100 * 2 * .pi
+                return impulse ? (t == 44100 ? 0.01 : 0) : Float(0.1 * sin(s * 55) + 0.05 * sin(s * 220))
             }
-            t += n
-            _ = engine.manualRenderingBlock(441, dst.mutableAudioBufferList, &err)
-            eq.tick()
-            y += UnsafeBufferPointer(start: dst.floatChannelData![0], count: n)
+            var r = l
+            eq.process(&l, &r, frames: n)
+            y += l
         }
         return y
     }

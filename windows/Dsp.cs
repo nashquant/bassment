@@ -44,123 +44,38 @@ public static class Curve
     public static float AutoPreamp(List<Band> bands) => Core.bm_auto_preamp(Core.Pack(bands), bands.Count);
 }
 
-/// The EQ itself: a cascade of biquads per channel. The UI thread hands over new settings; they fade in.
+/// The EQ itself, with the adaptive bass in front of it. The core does the work, for both apps.
 public sealed class EqChain
 {
-    /// One complete equalizer: filters, preamp and the filters' memory.
-    sealed class Bank
+    readonly IntPtr eq, bass;
+
+    public EqChain(double fs)
     {
-        public Biquad[] Coefs = Array.Empty<Biquad>();
-        public (FilterKind kind, float freq)[] Shape = Array.Empty<(FilterKind, float)>();
-        public float Gain = 1;
-        public readonly double[] Z = new double[Curve.MaxBands * 4]; // per band: L z1, L z2, R z1, R z2
-
-        public bool Same(Bank o) => Gain == o.Gain && Coefs.AsSpan().SequenceEqual(o.Coefs);
-
-        public void Process(float[] l, float[] r, int n)
-        {
-            if (Gain != 1)
-                for (int i = 0; i < n; i++) { l[i] *= Gain; r[i] *= Gain; }
-            for (int k = 0; k < Coefs.Length; k++)
-            {
-                var c = Coefs[k];
-                if (c == Biquad.Identity) continue;
-                Run(c, l, n, k * 4);
-                Run(c, r, n, k * 4 + 2);
-            }
-        }
-
-        void Run(in Biquad c, float[] x, int n, int zi)
-        {
-            double z1 = Z[zi], z2 = Z[zi + 1];
-            for (int i = 0; i < n; i++) // transposed direct form II
-            {
-                double v = x[i];
-                double y = c.B0 * v + z1;
-                z1 = c.B1 * v - c.A1 * y + z2;
-                z2 = c.B2 * v - c.A2 * y;
-                x[i] = (float)y;
-            }
-            // Denormals after a long silence would cost CPU.
-            Z[zi] = Math.Abs(z1) < 1e-25 ? 0 : z1;
-            Z[zi + 1] = Math.Abs(z2) < 1e-25 ? 0 : z2;
-        }
+        eq = Core.bm_eq_new(fs);
+        bass = Core.bm_adaptive_bass_new(fs);
+        if (eq == IntPtr.Zero || bass == IntPtr.Zero) throw new OutOfMemoryException();
     }
 
-    const int Block = 512;
-    Bank? wanted;               // set by the UI thread, taken by the audio thread; the latest wins
-    Bank current = new();
-    Bank? next;                 // fading in
-    bool started;
-    int settle, fade, length;   // samples: silent run left, fade done, fade in all
-    double rate = 48000;
-    readonly float[] cl = new float[Block], cr = new float[Block], nl = new float[Block], nr = new float[Block];
-
-    public void Set(Preset p, double fs)
+    ~EqChain()
     {
-        var bands = p.Bands.Take(Curve.MaxBands).ToArray();
-        Volatile.Write(ref rate, fs);
-        Volatile.Write(ref wanted, new Bank
-        {
-            Coefs = bands.Select(b => Biquad.Make(b, fs)).ToArray(),
-            Shape = bands.Select(b => (b.Kind, b.Freq)).ToArray(),
-            Gain = (float)Math.Pow(10, p.Preamp / 20.0),
-        });
+        if (eq != IntPtr.Zero) Core.bm_eq_free(eq);
+        if (bass != IntPtr.Zero) Core.bm_adaptive_bass_free(bass);
     }
 
-    /// Swapping filters while sound goes through them makes the waveform jump: a click. So a change runs as
-    /// a second equalizer beside the first, and the output fades from one to the other.
-    void Take()
+    /// UI thread. The change fades in, so it does not click.
+    public void Set(Preset p)
     {
-        if (next != null || Interlocked.Exchange(ref wanted, null) is not { } b) return;
-        if (!started) { current = b; return; }
-        if (b.Same(current)) return;
-        double fs = Volatile.Read(ref rate);
-        if (b.Shape.AsSpan().SequenceEqual(current.Shape))
-        {
-            // Same filters, other values (a slider): they carry on from the memory of the old ones.
-            Array.Copy(current.Z, b.Z, b.Z.Length);
-            settle = 0;
-            length = (int)(fs * 0.02);
-        }
-        else
-        {
-            settle = (int)(fs * 0.06); // other filters start from nothing: let them settle unheard
-            length = (int)(fs * 0.06);
-        }
-        fade = 0;
-        next = b;
+        Core.bm_eq_set(eq, Core.Pack(p.Bands), p.Bands.Count, p.Preamp);
+        Core.bm_adaptive_bass_set(bass, p.AdaptiveBass == true ? 1 : 0);
+        GC.KeepAlive(this);
     }
 
+    /// Audio thread.
     public void Process(float[] l, float[] r, int n)
     {
-        for (int at = 0; at < n; at += Block)
-        {
-            int m = Math.Min(Block, n - at);
-            Take();
-            started = true;
-            Array.Copy(l, at, cl, 0, m);
-            Array.Copy(r, at, cr, 0, m);
-            if (next is { } b)
-            {
-                Array.Copy(cl, nl, m);
-                Array.Copy(cr, nr, m);
-                b.Process(nl, nr, m);
-                current.Process(cl, cr, m);
-                for (int i = 0; i < m; i++)
-                {
-                    if (settle > 0) { settle--; continue; }
-                    float k = fade >= length ? 1 : 0.5f - 0.5f * MathF.Cos(MathF.PI * fade / length);
-                    fade++;
-                    cl[i] += (nl[i] - cl[i]) * k;
-                    cr[i] += (nr[i] - cr[i]) * k;
-                }
-                if (fade >= length) { current = b; next = null; }
-            }
-            else current.Process(cl, cr, m);
-            Array.Copy(cl, 0, l, at, m);
-            Array.Copy(cr, 0, r, at, m);
-        }
+        Core.bm_adaptive_bass_process(bass, l, r, n);
+        Core.bm_eq_process(eq, l, r, n);
+        GC.KeepAlive(this);
     }
 }
 

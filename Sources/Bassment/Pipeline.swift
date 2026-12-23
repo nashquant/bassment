@@ -19,7 +19,7 @@ struct AppProcess: Identifiable, Hashable {
     }
 }
 
-/// One live audio graph: taps → aggregate device → IOProc → AVAudioEngine (manual render) → output device.
+/// One live audio graph: taps → aggregate device → IOProc (voice, bass, EQ) → AVAudioEngine (manual render: plugins, room, limiter) → output device.
 /// Structural changes (output, tapped apps, plugin list) build a new Pipeline; parameters change live.
 final class Pipeline {
     static let maxFrames = 4096
@@ -40,7 +40,7 @@ final class Pipeline {
     private var lastRoom: Room?
     private let gains = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
     private let engine = AVAudioEngine()
-    private let eq = EQStage()
+    private lazy var eq = EQStage(rate: sampleRate)
     private lazy var bass = BassStage(rate: sampleRate)
     private let reverb = AVAudioUnitReverb()
     private var voice: VoiceStage?
@@ -226,7 +226,7 @@ final class Pipeline {
             throw CAError(what: "engine input", code: 0)
         }
         let chain: [AVAudioNode] = plugins.map(\.unit) + [reverb, limiter]
-        var prev = eq.connect(in: engine, format: fmt)
+        var prev: AVAudioNode = engine.inputNode
         for node in chain {
             engine.attach(node)
             engine.connect(prev, to: node, format: fmt)
@@ -240,7 +240,7 @@ final class Pipeline {
 
     private func startIO(analyzer: Analyzer) throws {
         let render = engine.manualRenderingBlock
-        let tapCount = taps.count, gains = self.gains, inB = inBuf, outB = outBuf, voice = self.voice, bass = self.bass
+        let tapCount = taps.count, gains = self.gains, inB = inBuf, outB = outBuf, voice = self.voice, bass = self.bass, eq = self.eq
         let ring = analyzer.ring, head = analyzer.head, maxFrames = Self.maxFrames
         let L = inB[0].mData!.assumingMemoryBound(to: Float.self)
         let R = inB[1].mData!.assumingMemoryBound(to: Float.self)
@@ -257,6 +257,7 @@ final class Pipeline {
             Analyzer.write(ring: ring, head: head, l: L, r: R, frames: frames)
             voice?.process(l: L, r: R, frames: frames)
             bass.process(L, R, frames: frames)
+            eq.process(L, R, frames: frames)
             let bytes = UInt32(frames * 4)
             for i in 0..<2 {
                 inB[i].mDataByteSize = bytes
@@ -264,7 +265,7 @@ final class Pipeline {
             }
             var err: OSStatus = noErr
             let ok = render(AVAudioFrameCount(frames), outB.unsafeMutablePointer, &err) == .success
-            // If the engine fails, pass the dry mix through instead of going silent.
+            // If the engine fails, pass the mix through without plugins, room and limiter instead of going silent.
             let l = ok ? UnsafePointer(outB[0].mData!.assumingMemoryBound(to: Float.self)) : UnsafePointer(L)
             let r = ok ? UnsafePointer(outB[1].mData!.assumingMemoryBound(to: Float.self)) : UnsafePointer(R)
             writeOutput(outs, l: l, r: r, frames: frames)
@@ -311,7 +312,6 @@ final class Pipeline {
             self.procID = nil
         }
         voice?.stop()
-        eq.stop()
         if engine.isRunning { engine.stop() }
         if aggregate != 0 {
             AudioHardwareDestroyAggregateDevice(aggregate)

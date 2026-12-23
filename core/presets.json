@@ -3,7 +3,7 @@
   "graphic": { "freqs": [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "q": 2.87 },
   "genres": [
     { "id": "flat", "name": "Flat", "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-    { "id": "superBass", "name": "Super Bass", "preamp": 0, "filters": [
+    { "id": "superBass", "name": "Super Bass", "preamp": 0, "adaptiveBass": true, "filters": [
         "Filter 1: ON HPQ Fc 48 Hz Q 0.70",
         "Filter 2: ON LSC Fc 135 Hz Gain 12.0 dB Q 0.70",
         "Filter 3: ON PK Fc 88 Hz Gain 6.5 dB Q 1.00",
