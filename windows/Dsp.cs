@@ -6,7 +6,7 @@ using System.Threading;
 namespace Bassment;
 
 /// One RBJ cookbook biquad, normalized (a0 = 1), as the shared core computes it.
-public readonly struct Biquad
+public readonly record struct Biquad
 {
     public readonly double B0, B1, B2, A1, A2;
     public Biquad(double b0, double b1, double b2, double a1, double a2) { B0 = b0; B1 = b1; B2 = b2; A1 = a1; A2 = a2; }
@@ -44,56 +44,123 @@ public static class Curve
     public static float AutoPreamp(List<Band> bands) => Core.bm_auto_preamp(Core.Pack(bands), bands.Count);
 }
 
-/// The EQ itself: a cascade of biquads per channel. Coefficients are swapped atomically from the UI thread.
+/// The EQ itself: a cascade of biquads per channel. The UI thread hands over new settings; they fade in.
 public sealed class EqChain
 {
-    sealed class State { public Biquad[] Coefs = Array.Empty<Biquad>(); public float Gain = 1; }
+    /// One complete equalizer: filters, preamp and the filters' memory.
+    sealed class Bank
+    {
+        public Biquad[] Coefs = Array.Empty<Biquad>();
+        public (FilterKind kind, float freq)[] Shape = Array.Empty<(FilterKind, float)>();
+        public float Gain = 1;
+        public readonly double[] Z = new double[Curve.MaxBands * 4]; // per band: L z1, L z2, R z1, R z2
 
-    volatile State state = new();
-    readonly double[] z = new double[Curve.MaxBands * 4]; // per band: L z1, L z2, R z1, R z2
-    float gain = 1;
+        public bool Same(Bank o) => Gain == o.Gain && Coefs.AsSpan().SequenceEqual(o.Coefs);
+
+        public void Process(float[] l, float[] r, int n)
+        {
+            if (Gain != 1)
+                for (int i = 0; i < n; i++) { l[i] *= Gain; r[i] *= Gain; }
+            for (int k = 0; k < Coefs.Length; k++)
+            {
+                var c = Coefs[k];
+                if (c == Biquad.Identity) continue;
+                Run(c, l, n, k * 4);
+                Run(c, r, n, k * 4 + 2);
+            }
+        }
+
+        void Run(in Biquad c, float[] x, int n, int zi)
+        {
+            double z1 = Z[zi], z2 = Z[zi + 1];
+            for (int i = 0; i < n; i++) // transposed direct form II
+            {
+                double v = x[i];
+                double y = c.B0 * v + z1;
+                z1 = c.B1 * v - c.A1 * y + z2;
+                z2 = c.B2 * v - c.A2 * y;
+                x[i] = (float)y;
+            }
+            // Denormals after a long silence would cost CPU.
+            Z[zi] = Math.Abs(z1) < 1e-25 ? 0 : z1;
+            Z[zi + 1] = Math.Abs(z2) < 1e-25 ? 0 : z2;
+        }
+    }
+
+    const int Block = 512;
+    Bank? wanted;               // set by the UI thread, taken by the audio thread; the latest wins
+    Bank current = new();
+    Bank? next;                 // fading in
+    bool started;
+    int settle, fade, length;   // samples: silent run left, fade done, fade in all
+    double rate = 48000;
+    readonly float[] cl = new float[Block], cr = new float[Block], nl = new float[Block], nr = new float[Block];
 
     public void Set(Preset p, double fs)
     {
-        state = new State
+        var bands = p.Bands.Take(Curve.MaxBands).ToArray();
+        Volatile.Write(ref rate, fs);
+        Volatile.Write(ref wanted, new Bank
         {
-            Coefs = p.Bands.Take(Curve.MaxBands).Select(b => Biquad.Make(b, fs)).ToArray(),
+            Coefs = bands.Select(b => Biquad.Make(b, fs)).ToArray(),
+            Shape = bands.Select(b => (b.Kind, b.Freq)).ToArray(),
             Gain = (float)Math.Pow(10, p.Preamp / 20.0),
-        };
+        });
+    }
+
+    /// Swapping filters while sound goes through them makes the waveform jump: a click. So a change runs as
+    /// a second equalizer beside the first, and the output fades from one to the other.
+    void Take()
+    {
+        if (next != null || Interlocked.Exchange(ref wanted, null) is not { } b) return;
+        if (!started) { current = b; return; }
+        if (b.Same(current)) return;
+        double fs = Volatile.Read(ref rate);
+        if (b.Shape.AsSpan().SequenceEqual(current.Shape))
+        {
+            // Same filters, other values (a slider): they carry on from the memory of the old ones.
+            Array.Copy(current.Z, b.Z, b.Z.Length);
+            settle = 0;
+            length = (int)(fs * 0.02);
+        }
+        else
+        {
+            settle = (int)(fs * 0.06); // other filters start from nothing: let them settle unheard
+            length = (int)(fs * 0.06);
+        }
+        fade = 0;
+        next = b;
     }
 
     public void Process(float[] l, float[] r, int n)
     {
-        var s = state;
-        for (int i = 0; i < n; i++) // preamp glides: no zipper noise when "avoid clipping" moves it
+        for (int at = 0; at < n; at += Block)
         {
-            gain += (s.Gain - gain) * 0.002f;
-            l[i] *= gain;
-            r[i] *= gain;
+            int m = Math.Min(Block, n - at);
+            Take();
+            started = true;
+            Array.Copy(l, at, cl, 0, m);
+            Array.Copy(r, at, cr, 0, m);
+            if (next is { } b)
+            {
+                Array.Copy(cl, nl, m);
+                Array.Copy(cr, nr, m);
+                b.Process(nl, nr, m);
+                current.Process(cl, cr, m);
+                for (int i = 0; i < m; i++)
+                {
+                    if (settle > 0) { settle--; continue; }
+                    float k = fade >= length ? 1 : 0.5f - 0.5f * MathF.Cos(MathF.PI * fade / length);
+                    fade++;
+                    cl[i] += (nl[i] - cl[i]) * k;
+                    cr[i] += (nr[i] - cr[i]) * k;
+                }
+                if (fade >= length) { current = b; next = null; }
+            }
+            else current.Process(cl, cr, m);
+            Array.Copy(cl, 0, l, at, m);
+            Array.Copy(cr, 0, r, at, m);
         }
-        for (int k = 0; k < s.Coefs.Length; k++)
-        {
-            var c = s.Coefs[k];
-            if (c.B0 == 1 && c.B1 == 0 && c.B2 == 0 && c.A1 == 0 && c.A2 == 0) continue;
-            Run(c, l, n, k * 4);
-            Run(c, r, n, k * 4 + 2);
-        }
-    }
-
-    void Run(in Biquad c, float[] x, int n, int zi)
-    {
-        double z1 = z[zi], z2 = z[zi + 1];
-        for (int i = 0; i < n; i++) // transposed direct form II
-        {
-            double v = x[i];
-            double y = c.B0 * v + z1;
-            z1 = c.B1 * v - c.A1 * y + z2;
-            z2 = c.B2 * v - c.A2 * y;
-            x[i] = (float)y;
-        }
-        // Denormals after a long silence would cost CPU.
-        z[zi] = Math.Abs(z1) < 1e-25 ? 0 : z1;
-        z[zi + 1] = Math.Abs(z2) < 1e-25 ? 0 : z2;
     }
 }
 
@@ -149,9 +216,15 @@ public sealed class Reverb
     volatile float feedback = 0.84f, damp = 0.2f, mix;
     volatile bool bypass = true;
     bool wasBypassed = true;
+    // Both glide, since a jump would click: wet to mix (or to 0 when the room is off), feed (what enters the
+    // room) from 0 to 1 when it is switched on while sound plays, so the first echo does not start mid-wave.
+    float wet, feed = 1;
+    bool started;
+    readonly float glide;
 
     public Reverb(double fs)
     {
+        glide = 1 - MathF.Exp(-1 / (float)(fs * 0.015));
         double k = fs / 44100;
         for (int ch = 0; ch < 2; ch++)
         {
@@ -185,7 +258,10 @@ public sealed class Reverb
 
     public void Process(float[] l, float[] r, int n)
     {
-        if (bypass) { wasBypassed = true; return; }
+        float target = bypass ? 0 : mix;
+        if (!started) { started = true; wet = target; }
+        else if (wasBypassed) feed = 0;
+        if (target == 0 && wet < 1e-5f) { wet = 0; wasBypassed = true; return; }
         if (wasBypassed) // no stale tail from the last time the room was on
         {
             foreach (var b in comb) Array.Clear(b);
@@ -193,10 +269,12 @@ public sealed class Reverb
             Array.Clear(combLP);
             wasBypassed = false;
         }
-        float fb = feedback, d = damp, m = mix;
+        float fb = feedback, d = damp;
         for (int i = 0; i < n; i++)
         {
-            float input = (l[i] + r[i]) * 0.015f;
+            float m = wet += (target - wet) * glide;
+            feed += (1 - feed) * glide;
+            float input = (l[i] + r[i]) * 0.015f * feed;
             float wl = Channel(input, 0, fb, d), wr = Channel(input, 1, fb, d);
             l[i] = l[i] * (1 - m) + wl * m * 2;
             r[i] = r[i] * (1 - m) + wr * m * 2;

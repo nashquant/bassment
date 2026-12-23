@@ -361,6 +361,65 @@ public static class SelfTest
             Expect(jump < 0.01f && loudest > 0.25f && abrupt > 0.1f,
                    $"lo-fi: bass notes start without a click (largest step {jump:0.0000}; without the swell {abrupt:0.00})");
         }
+        {
+            // Changes while a low tone plays: the waveform may not jump. The bend (second difference) of a
+            // smooth low tone is tiny, so a click stands out.
+            const int n = 480;
+            float[] a = new float[n], b = new float[n];
+            Preset Of(Genre g) => new() { Preamp = g.Preamp, Bands = g.Id == "flat" ? new() : g.Gains != null ? Genre.GraphicBands(g.Gains) : g.Bands };
+            // Plays 0.75 s, makes the changes 10 ms apart, plays on; returns how far the bend exceeds that of the calm parts.
+            double Jump(Preset from, params Preset[] to)
+            {
+                var eq = new EqChain();
+                var room = new Reverb(48000);
+                double x1 = 0, x2 = 0, calm = 0, moving = 0;
+                eq.Set(from, 48000);
+                room.Set(from.Room, from.RoomMix);
+                for (int block = 0; block < 150; block++)
+                {
+                    if (block >= 75 && block - 75 < to.Length) { var p = to[block - 75]; eq.Set(p, 48000); room.Set(p.Room, p.RoomMix); }
+                    for (int i = 0; i < n; i++) a[i] = b[i] = 0.2f * MathF.Sin(2 * MathF.PI * 55 * ((block * n + i + 137) % 48000) / 48000f);
+                    eq.Process(a, b, n);
+                    room.Process(a, b, n);
+                    foreach (float x in a)
+                    {
+                        double bend = Math.Abs(x - 2 * x1 + x2);
+                        x2 = x1; x1 = x;
+                        if (block is >= 60 and < 75 or >= 135) calm = Math.Max(calm, bend);
+                        else if (block is >= 75) moving = Math.Max(moving, bend);
+                    }
+                }
+                return moving - calm;
+            }
+            var listed = Genre.All.Where(g => g.Listed).ToArray();
+            var pairs = listed.SelectMany(f => listed.Where(t => t != f).Select(t => (jump: Jump(Of(f), Of(t)), name: $"{f.Name} to {t.Name}"))).ToArray();
+            var loudestJump = pairs.MaxBy(x => x.jump);
+            Expect(pairs.Length > 100 && loudestJump.jump < 0.001, $"changing the preset does not click ({pairs.Length} changes, largest jump {loudestJump.jump:0.00000}, {loudestJump.name})");
+            double hasty = Jump(Of(listed[1]), listed.Select(Of).ToArray());
+            Expect(hasty < 0.001, $"clicking through the presets quickly does not click ({hasty:0.00000})");
+            double slide = Jump(new Preset { Bands = Genre.GraphicBands(new float[10]) }, Enumerable.Range(1, 24).Select(g => new Preset { Bands = Genre.GraphicBands(Enumerable.Repeat((float)g, 10).ToArray()) }).ToArray());
+            Expect(slide < 0.001, $"dragging a slider does not click ({slide:0.00000})");
+            var hall = new Preset { Room = Room.largeHall, RoomMix = 50 };
+            double into = Jump(new Preset(), hall), outOf = Jump(hall, new Preset());
+            Expect(into < 0.001 && outOf < 0.001, $"switching the room does not click ({into:0.00000}, {outOf:0.00000})");
+
+            // After the fade the new preset is what plays, exactly.
+            var faded = new EqChain();
+            var direct = new EqChain();
+            faded.Set(Of(listed[1]), 48000);
+            direct.Set(Of(listed[2]), 48000);
+            float gap = 0;
+            for (int block = 0; block < 300; block++)
+            {
+                if (block == 20) faded.Set(Of(listed[2]), 48000);
+                float[] c1 = new float[n], c2 = new float[n], d1 = new float[n], d2 = new float[n];
+                for (int i = 0; i < n; i++) c1[i] = c2[i] = d1[i] = d2[i] = 0.1f * MathF.Sin(2 * MathF.PI * 55 * ((block * n + i) % 48000) / 48000f);
+                faded.Process(c1, c2, n);
+                direct.Process(d1, d2, n);
+                if (block >= 250) for (int i = 0; i < n; i++) gap = Math.Max(gap, Math.Abs(c1[i] - d1[i]));
+            }
+            Expect(gap < 1e-5f, "after the fade the new preset plays in full");
+        }
         Expect(NoiseGen.BreathPeriod(0) == 10 && Math.Abs(NoiseGen.BreathPeriod(600) - 11.65f) < 0.01f
                && NoiseGen.BreathPeriod(3600) == 13.3f, "breathing: 6/min, slowing to 4.5/min over 20 min");
         foreach (var sound in Enum.GetValues<SleepSound>())
